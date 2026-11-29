@@ -13,7 +13,7 @@ name: Vulnerability Scan
 # trivy-image on pull_request blocks only when the PR changes an image input
 # (TRIVY_IMAGE_INPUTS below). Otherwise a finding is a warning + job summary and
 # the job stays green: a CVE published upstream is not caused by the PR, and the PR
-# cannot fix it (2026-11-27..28: libzstd1 CVE turned 13 unrelated PRs red, #897).
+# cannot fix it (2026-11-27..28: a libzstd1 CVE failed 13 runs on 9 unrelated PRs, #897).
 # push to main / schedule / workflow_dispatch still enforce, so main goes red and the
 # fixing PR (which touches Dockerfile etc.) is enforced.
 
