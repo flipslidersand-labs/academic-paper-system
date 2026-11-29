@@ -9,6 +9,13 @@ name: Vulnerability Scan
 # then add pip-audit / trivy-image to the required checks of the main ruleset (#427).
 # New findings after that fail the job; a CVE with no fix yet is skipped by
 # --ignore-unfixed, and an accepted fixable one goes in .trivyignore with a dated reason.
+#
+# trivy-image on pull_request blocks only when the PR changes an image input
+# (TRIVY_IMAGE_INPUTS below). Otherwise a finding is a warning + job summary and
+# the job stays green: a CVE published upstream is not caused by the PR, and the PR
+# cannot fix it (2026-11-27..28: libzstd1 CVE turned 13 unrelated PRs red, #897).
+# push to main / schedule / workflow_dispatch still enforce, so main goes red and the
+# fixing PR (which touches Dockerfile etc.) is enforced.
 
 on:
   push:
@@ -29,6 +36,9 @@ permissions:
 env:
   PIP_AUDIT_VERSION: "2.10.1"
   TRIVY_IMAGE: aquasec/trivy:0.75.0
+  # Files whose change can add or remove a finding in the built image.
+  # App code (academic_paper/, frontend/) is copied too, but Trivy reports packages, not app code.
+  TRIVY_IMAGE_INPUTS: Dockerfile .dockerignore requirements.lock pyproject.toml .trivyignore .github/workflows/vuln-scan.yml
 
 jobs:
   pip-audit:
@@ -59,14 +69,53 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # pull_request checks out the merge commit; depth 2 brings its first
+          # parent (the base tip), so HEAD^1..HEAD is exactly what the PR changes.
+          fetch-depth: 2
+      - name: Does this PR change an image input?
+        id: inputs
+        if: github.event_name == 'pull_request'
+        # Fail-closed: if the diff cannot be computed, set -e fails the job.
+        # When this step is skipped (non-PR events) its output is '' and the scan enforces.
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086 # TRIVY_IMAGE_INPUTS is a space-separated path list
+          changed=$(git diff --name-only HEAD^1 HEAD -- $TRIVY_IMAGE_INPUTS)
+          if [ -n "$changed" ]; then
+            echo "touched=true" >> "$GITHUB_OUTPUT"
+            printf 'Image inputs changed (scan enforces):\n%s\n' "$changed"
+          else
+            echo "touched=false" >> "$GITHUB_OUTPUT"
+            echo "No image input changed: findings are reported as warnings, not blocking."
+          fi
       - name: Build Docker image
         run: docker build -t academic-paper-system:scan .
       - name: Trivy image scan (CRITICAL/HIGH, fixable only)
-        # Step-level warn-only, see pip-audit job.
-        continue-on-error: ${{ vars.VULN_SCAN_ENFORCE != 'true' }}
+        id: scan
+        # Step-level warn-only, see pip-audit job. Also warn-only on a PR that
+        # does not touch an image input (see header).
+        continue-on-error: ${{ vars.VULN_SCAN_ENFORCE != 'true' || steps.inputs.outputs.touched == 'false' }}
         # Trivy is run from its pinned official image instead of a third-party
         # action. --ignore-unfixed skips CVEs with no available fix.
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
             image --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed \
             --exit-code 1 academic-paper-system:scan
+      - name: Report non-blocking finding
+        # outcome=failure with conclusion=success means continue-on-error absorbed it.
+        if: steps.scan.outcome == 'failure' && steps.scan.conclusion == 'success'
+        env:
+          TOUCHED: ${{ steps.inputs.outputs.touched }}
+        run: |
+          if [ "$TOUCHED" = "false" ]; then
+            why="this PR does not change an image input, so it is not blocked; fix it in a separate PR (Dockerfile / requirements.lock / .trivyignore)"
+          else
+            why="VULN_SCAN_ENFORCE is not 'true' (warn-only mode)"
+          fi
+          echo "::warning title=trivy-image::fixable CRITICAL/HIGH found in the image; ${why}. See the scan step log."
+          {
+            echo "### trivy-image: finding not blocking"
+            echo ""
+            echo "${why}."
+          } >> "$GITHUB_STEP_SUMMARY"
