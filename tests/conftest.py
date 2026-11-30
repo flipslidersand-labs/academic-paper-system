@@ -3,6 +3,7 @@
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 # Set valid URLs before any module-level Settings() instantiation (#200).
@@ -95,3 +96,36 @@ def override_settings(monkeypatch):
         return target
 
     return _override
+
+
+def _wait_until(predicate, timeout=5.0, interval=0.01):
+    """Poll ``predicate`` until it returns truthy or ``timeout`` seconds pass (#911).
+
+    Returns the last predicate value, so callers keep their own ``assert`` (and its
+    failure message) after waiting. Use it to wait for side effects that happen after
+    a job already reports ``failed``: run_ingest terminalizes the job before the
+    mark_paper_failed / compensate_qdrant awaits (#903).
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        result = predicate()
+        if result or time.monotonic() >= deadline:
+            return result
+        time.sleep(interval)
+
+
+def _wait_for_job(client, job_id, timeout=5.0):
+    """Poll GET /jobs/{job_id} until it leaves pending/running.
+
+    A ``failed`` job does not mean compensation (paper status, Qdrant delete) is done:
+    wait for those side effects with ``_wait_until`` before asserting on them (#911).
+    """
+    job = {}
+
+    def _left_running():
+        nonlocal job
+        job = client.get(f"/jobs/{job_id}").json()
+        return job["status"] not in ("pending", "running")
+
+    _wait_until(_left_running, timeout)
+    return job
