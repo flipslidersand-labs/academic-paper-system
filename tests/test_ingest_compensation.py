@@ -1,7 +1,6 @@
 """Regression tests for the Qdrant compensation path in the ingest pipeline (#489, #145)."""
 
 import sqlite3
-import time
 from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -12,6 +11,7 @@ from fastapi.testclient import TestClient
 from academic_paper.config import get_settings
 from academic_paper.jobs import job_store
 from academic_paper.server import app
+from tests.conftest import _wait_for_job, _wait_until
 
 PDF = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
 
@@ -40,15 +40,6 @@ def client(temp_db):
             # Lifespan (which awaits job_store.init) is patched out (#477).
             job_store._db_path = temp_db
             yield c
-
-
-def _wait_for_job(client, job_id, timeout=3.0):
-    deadline = time.monotonic() + timeout
-    job = client.get(f"/jobs/{job_id}").json()
-    while job["status"] in ("pending", "running") and time.monotonic() < deadline:
-        time.sleep(0.01)
-        job = client.get(f"/jobs/{job_id}").json()
-    return job
 
 
 def _post(client, wait):
@@ -102,6 +93,11 @@ def test_async_db_failure_compensates_and_job_failed(client):
         body = resp.json()
         job = _wait_for_job(client, body["job_id"])
     assert job["status"] == "failed"
+    # The job turns failed before mark_paper_failed / compensate_qdrant finish (#903):
+    # wait for both side effects before asserting on them (#911).
+    _wait_until(
+        lambda: delete.await_count >= 1 and client.get(f"/papers/{body['paper_id']}").json()["status"] == "failed"
+    )
     delete.assert_awaited_with(body["paper_id"])
     assert client.get(f"/papers/{body['paper_id']}").json()["status"] == "failed"
 
@@ -127,6 +123,13 @@ def test_reupload_after_compensated_failure_is_accepted(client):
         ),
     ):
         assert _post(client, wait=True).status_code == 500
+    # A paper still 'pending' from the failed upload would make the re-upload 409. The
+    # wait=true route compensates before it responds, so this normally holds already;
+    # wait for the failed status explicitly so the re-upload never races it (#911).
+    delete = client.app.state.vector_store.adelete_by_paper_id
+    assert _wait_until(lambda: delete.await_count >= 1)
+    failed_id = delete.await_args.args[0]
+    assert _wait_until(lambda: client.get(f"/papers/{failed_id}").json()["status"] == "failed")
     with patch("academic_paper.services.ingest_service.extract_text", return_value=[{"page": 1, "text": "content"}]):
         resp = _post(client, wait=True)
     assert resp.status_code == 200
