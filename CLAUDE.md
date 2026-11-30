@@ -249,6 +249,7 @@ title / authors / categories / published_date / source: 任意のメタデータ
 | `ACADEMIC_DB` | SQLite DB パス | `/data/academic.db` |
 | `CHUNK_SIZE` | テキストチャンクサイズ | `512` |
 | `CHUNK_OVERLAP` | チャンク間のオーバーラップ | `64` |
+| `EMBEDDING_DIM` | embedding のベクトル次元。embedding モデルと Qdrant コレクションの次元に一致させる。既存コレクションの次元と不一致だと ingest 時に `ValueError` | `768` |
 | `GOOGLE_API_KEY` | Gemini APIキー (要約用) | (空) |
 | `GEMINI_TIMEOUT_MS` | Gemini API HTTP タイムアウト (ミリ秒) | `60000` |
 | `GEMINI_MODEL` | Gemini モデル名 | `gemini-2.0-flash` |
