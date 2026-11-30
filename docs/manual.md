@@ -153,7 +153,7 @@ curl -s -X POST -H "X-API-Key: $API_KEY" http://localhost:8020/papers/1/summary 
 curl -s -X POST -H "X-API-Key: $API_KEY" http://localhost:8020/jobs/summarize-all # 要約が無い論文をまとめて要約(LLM が要る・未検証)
 ```
 
-`POST /papers/{paper_id}/summary`・`POST /papers/score-all`・`POST /papers/{paper_id}/score`・`POST /jobs/summarize-all` は `admin` スコープの鍵(`API_KEY`)が要り、`INGEST_API_KEY` では 403 です。`POST /papers/ingest` だけは `ingest` スコープなので、`INGEST_API_KEY` でも通ります。LLM が未設定のとき、`POST /jobs/summarize-all` は 503 です(確認済み: `{"detail":"LLM not configured"}`)。`POST .../summary` は、論文が無ければ先に 404 `Paper not found` を返します(確認済み)。論文があって LLM が未設定のときの 503 は、コードから書いたもので未検証です。
+`POST /papers/{paper_id}/summary`・`POST /papers/score-all`・`POST /papers/{paper_id}/score`・`POST /jobs/summarize-all` は `admin` スコープの鍵(`API_KEY`)が要り、`INGEST_API_KEY` と `READ_API_KEY` では 403 です。`POST /papers/ingest` だけは `ingest` スコープなので、`INGEST_API_KEY` でも通ります。LLM が未設定のとき、`POST /jobs/summarize-all` は 503 です(確認済み: `{"detail":"LLM not configured"}`)。`POST .../summary` は、論文が無ければ先に 404 `Paper not found` を返します(確認済み)。論文があって LLM が未設定のときの 503 は、コードから書いたもので未検証です。
 
 ### 4.4 関連度スコア
 
@@ -193,7 +193,7 @@ python scripts/arxiv_collect.py --api-url http://localhost:8020 --categories cs.
 | 起動時に `Invalid value '…': contains placeholder` | `EMBEDDING_SVC_URL` / `QDRANT_URL`(または各 API キー)に `<…>` の値が残っている。実際の値を設定する |
 | 起動時に `llm_generate_timeout … must be >=` などのエラー | タイムアウトの下限を下回っている。値を上げるか、未設定に戻す([設定仕様](spec/configuration.md)) |
 | 401 `Invalid or missing API key`(確認済み) | `X-API-Key` が無い、または一致しない |
-| 403 `Insufficient scope`(確認済み) | `INGEST_API_KEY` で `ingest` 以外を呼んだ。`API_KEY` を使う |
+| 403 `Insufficient scope`(確認済み) | `INGEST_API_KEY` で `ingest` 以外、または `READ_API_KEY` で `read` 以外(取り込み・要約生成・スコア計算・`/metrics`)を呼んだ。`API_KEY` を使う |
 | `/health` が 503(確認済み) | `qdrant` または `embedding_svc` が `error`。`embedding_svc_reason` が `unreachable` なら接続できていない、`unauthorized` なら `EMBEDDING_API_KEY` が違う。URL とキーを確認する |
 | 取り込みが 415(確認済み) | PDF として読めないファイル(先頭が `%PDF-` ではない) |
 | 取り込みが 409 | 同じファイルが取り込み済み、または取り込み中(`file_hash` で判定)。`failed` の論文は、同じファイルを再度アップロードできる |

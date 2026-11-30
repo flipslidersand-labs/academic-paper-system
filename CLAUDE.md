@@ -79,7 +79,7 @@ uvicorn academic_paper.server:app --reload --port 8020
 | GET | `/search` | 要 | 検索 (`mode=hybrid/vector/keyword/nugget`) |
 | GET | `/health` | 不要 | Qdrant / embedding-svc 疎通確認 (両方正常で 200、障害時 503) |
 | GET | `/stats` | 要 | DB 統計 (`papers`/`chunks`/`qdrant_points`) |
-| GET | `/metrics` | 要 (admin) | Prometheus メトリクス。フルキー (`API_KEY`/`API_KEYS`) のみ。`INGEST_API_KEY` は 403 |
+| GET | `/metrics` | 要 (admin) | Prometheus メトリクス。フルキー (`API_KEY`/`API_KEYS`) のみ。`INGEST_API_KEY`/`READ_API_KEY` は 403 |
 | (mount) | `/ui` | 不要 | `frontend/` の静的 UI (`frontend/` ディレクトリが存在する場合のみ、全 API ルートの後に mount) |
 
 ### 非同期処理・エラーコードの注意点
@@ -266,9 +266,10 @@ title / authors / categories / published_date / source: 任意のメタデータ
 | `SUMMARIZE_TOTAL_TIMEOUT` | `summarize()` 全体の上限秒 | `1063` |
 | `PORT` | API サーバーポート(`Settings` に定義はあるがコードから参照されない。待ち受けは uvicorn の `--port`、Dockerfile は 8020 固定) | `8020` |
 | `ENABLE_DOCS` | `/docs`・`/redoc`・`/openapi.json` を公開する（無認証のため既定は無効, #648） | `false` |
-| `API_KEY` | `/health` 以外の全エンドポイントの X-API-Key（読み取り系含む。`API_KEY`/`API_KEYS`/`INGEST_API_KEY` 全て空かつ `AUTH_DISABLED` 未指定なら起動拒否） | (空) |
+| `API_KEY` | `/health` 以外の全エンドポイントの X-API-Key（読み取り系含む。`API_KEY`/`API_KEYS`/`INGEST_API_KEY`/`READ_API_KEY` 全て空かつ `AUTH_DISABLED` 未指定なら起動拒否） | (空) |
 | `AUTH_DISABLED` | `true` でキー無しの起動を許可（既定 false, #646）。キーを 1 つでも設定していれば認証は有効のまま | false |
 | `INGEST_API_KEY` | ingest スコープ限定の X-API-Key（#355。単独設定でも認証有効。POST /papers/ingest のみ許可、他は 403。/metrics は admin スコープ=フルキー必須 #627） | (空) |
+| `READ_API_KEY` | read スコープ限定の X-API-Key（GET の検索・一覧・要約取得のみ。ingest・要約生成・スコア計算・/metrics は 403。単独設定でも認証有効。MCP・スクリプト等の読むだけのクライアント用） | (空) |
 | `PAPER_API_KEY` | コレクタ側が送る X-API-Key（cron は repo secret 経由） | (空) |
 | `SEMANTIC_SCHOLAR_API_KEY` | `scripts/semantic_scholar_collect.py` 用 API キー（`--api-key` でも指定可。サーバー設定ではない） | (空) |
 | `DISCORD_WEBHOOK_URL` | 定期収集の失敗/結果通知先。定期実行は非公開の ops リポへ移っており、`arxiv-daily.yml` はこのリポに無い。このリポのコードは参照しない (`grep` で確認) | (未設定) |

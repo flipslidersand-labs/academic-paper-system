@@ -108,6 +108,14 @@ class Settings(BaseSettings):
             "enforced, #355); empty = not configured. Setting it alone still enables auth"
         ),
     )
+    read_api_key: str = Field(
+        default="",
+        description=(
+            "X-API-Key limited to the read scope (GET endpoints such as /search, /papers, /summaries; "
+            "no ingest, summarize, score or /metrics). For clients that only read, e.g. MCP / scripts; "
+            "empty = not configured. Setting it alone still enables auth"
+        ),
+    )
     pdf_extract_timeout: int = Field(
         default=120,
         gt=0,
@@ -144,7 +152,9 @@ class Settings(BaseSettings):
     def reject_placeholder_url(cls, v: str) -> str:
         return _reject_placeholder(v, whole=False)
 
-    @field_validator("api_key", "ingest_api_key", "embedding_api_key", "qdrant_api_key", "google_api_key")
+    @field_validator(
+        "api_key", "ingest_api_key", "read_api_key", "embedding_api_key", "qdrant_api_key", "google_api_key"
+    )
     @classmethod
     def reject_placeholder_secret(cls, v: str) -> str:
         return _reject_placeholder(v, whole=True)
@@ -201,8 +211,8 @@ class Settings(BaseSettings):
 
     @property
     def auth_enabled(self) -> bool:
-        """True if any of api_key / api_keys / ingest_api_key is set (#626)."""
-        return bool(self.accepted_api_keys or self.ingest_api_key)
+        """True if any of api_key / api_keys / ingest_api_key / read_api_key is set (#626)."""
+        return bool(self.accepted_api_keys or self.ingest_api_key or self.read_api_key)
 
     @property
     def preferred_categories_list(self) -> list[str]:

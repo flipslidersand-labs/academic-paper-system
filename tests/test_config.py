@@ -175,6 +175,20 @@ def test_placeholder_ingest_api_key_rejected():
         )
 
 
+def test_placeholder_read_api_key_rejected():
+    with pytest.raises(ValidationError, match="placeholder"):
+        Settings(
+            embedding_svc_url="http://localhost:9092",
+            qdrant_url="http://localhost:6333",
+            read_api_key="<your-read-key>",
+        )
+
+
+def test_read_api_key_alone_enables_auth():
+    s = Settings(embedding_svc_url="http://localhost:9092", qdrant_url="http://localhost:6333", read_api_key="r")
+    assert s.auth_enabled is True
+
+
 _OK = {"embedding_svc_url": "http://localhost:9092", "qdrant_url": "http://localhost:6333"}
 
 
