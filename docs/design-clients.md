@@ -169,7 +169,7 @@ Python のまま。本体・収集スクリプト・既存クライアントと�
 ### 6.2 評価セット
 
 - 置き場: ラベル(関心トピックの〇×)・評価クエリ・トピック定義は個人の関心を表すので**公開リポに置かない**(ops リポ)。このリポには、スキーマと合成データの例だけを置く(`eval/schema.md`、`eval/example.jsonl`)。
-- **論文の鍵**: `ref` = `arxiv_id`(あれば)、無ければ `sha1(source | title | published_date)` の先頭 12 桁。公開済みの `docs/papers.json` では 351 件中 49 件(OpenAlex 47・arXiv 1・Semantic Scholar 1)が `arxiv_id` を持たず、題名の重複も 2 組ある。実行時に `ref` から DB の `paper_id` へ引く方法(`/papers` の一覧との突き合わせ)は未確認。
+- **論文の鍵**: `ref` = `arxiv_id`(あれば)、無ければ `sha1(source | title | published_date)` の先頭 12 桁。公開済みの `docs/papers.json` では 351 行中 49 行(OpenAlex 47・arXiv 1・Semantic Scholar 1)が `arxiv_id` を持たない。さらに、同じ OpenAlex の論文が複数行に重複して入っている(13 行が 2 論文。他の項目は同じで、カテゴリの並びだけが違う行もある)ため、`ref` が同じ行は 1 件に畳んで抽出する。重複の原因は未調査(受け箱に追記)。実行時に `ref` から DB の `paper_id` へ引く方法(`/papers` の一覧との突き合わせ)は未確認。
 - **分割**: dev(調整用)と test(最終確認用)に分け、test は改修中に見ない。
 - **コーパスの扱い**: ラベル付き論文は固定した部分集合として扱う。新着の取り込みで順位が動くだけで指標が変わらないようにするため。
 
