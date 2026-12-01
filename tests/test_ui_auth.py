@@ -50,6 +50,21 @@ def test_frontend_list_load_checks_response_and_drops_stale():  # #722
     assert "listError" in html
 
 
+def test_frontend_filter_and_sort_changes_reset_offset():  # #892
+    html = INDEX.read_text(encoding="utf-8")
+    # Author/category inputs must not call loadPapers() directly (offset would stay on a later page).
+    for model in ("filterAuthor", "filterCategory"):
+        tag = re.search(rf'<input[^>]*x-model="{model}"[^>]*>', html).group(0)
+        assert '@change="applyFilter()"' in tag, model
+    assert '@change="loadPapers()"' not in html
+    body = html[html.index("applyFilter() {") : html.index("toggleSort() {")]
+    assert body.index("this.offset = 0") < body.index("this.loadPapers()")
+    sort_body = html[html.index("toggleSort() {") : html.index("async doSearch()")]
+    assert sort_body.index("this.offset = 0") < sort_body.index("this.loadPapers()")
+    # Paging keeps its own offset arithmetic.
+    assert "this.offset += this.limit" in html and "this.offset - this.limit" in html
+
+
 def test_security_headers_on_ui_and_api_734(temp_db):
     client = _client(temp_db)
     for path in ("/ui/", "/health"):

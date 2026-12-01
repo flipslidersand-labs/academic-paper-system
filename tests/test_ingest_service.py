@@ -489,3 +489,72 @@ def test_register_paper_failed_row_is_purged():
         dbc.return_value.__enter__.return_value.cursor.return_value.fetchone.return_value = _row("failed")
         assert svc.register_paper("f.pdf", "h", lambda: {}) == 2
     assert delete.call_args.args[1] == 1
+
+
+def _seed_failed_paper(db_path, file_hash="h-failed"):
+    """Insert a 'failed' paper with one chunk and one summary into a real (tmp) DB."""
+    from academic_paper.db import db_connection, save_chunks, save_paper, update_paper_status
+
+    with db_connection(db_path) as conn:
+        paper_id = save_paper(conn, "old.pdf", file_hash, title="Old")
+        chunk = {"text": "hello", "chunk_index": 0, "page_start": 1, "page_end": 1, "token_count": 1, "qdrant_id": "q1"}
+        save_chunks(conn, paper_id, [chunk])
+        conn.execute(
+            "INSERT INTO summaries (paper_id, model, created_at) VALUES (?, ?, ?)",
+            (paper_id, "m", "2026-01-01T00:00:00+00:00"),
+        )
+        conn.commit()
+        update_paper_status(conn, paper_id, "failed")
+    return paper_id
+
+
+def _count(db_path, table):
+    from academic_paper.db import db_connection
+
+    with db_connection(db_path) as conn:
+        return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+
+
+def test_register_paper_invalid_metadata_keeps_failed_row(temp_db, override_settings):
+    """422 from metadata validation must not purge the failed paper (#892)."""
+    from fastapi import HTTPException
+
+    from academic_paper.validators import _parse_list_field
+
+    override_settings(academic_db=temp_db)
+    paper_id = _seed_failed_paper(temp_db)
+
+    def bad_metadata():
+        return {"authors": _parse_list_field('{"not": "a list"}', "authors")}
+
+    with pytest.raises(HTTPException) as ei:
+        svc.register_paper("new.pdf", "h-failed", bad_metadata)
+
+    assert ei.value.status_code == 422
+    assert _count(temp_db, "papers") == 1
+    assert _count(temp_db, "chunks") == 1
+    assert _count(temp_db, "summaries") == 1
+    from academic_paper.db import db_connection, get_paper_by_hash
+
+    with db_connection(temp_db) as conn:
+        row = get_paper_by_hash(conn, "h-failed")
+    assert row["id"] == paper_id
+    assert row["status"] == "failed"
+
+
+def test_register_paper_valid_metadata_replaces_failed_row(temp_db, override_settings):
+    """Valid metadata still purges the failed row and re-registers it as pending."""
+    from academic_paper.db import db_connection, get_paper_by_hash
+
+    override_settings(academic_db=temp_db)
+    _seed_failed_paper(temp_db)
+
+    new_id = svc.register_paper("new.pdf", "h-failed", lambda: {"title": "New"})
+
+    assert _count(temp_db, "papers") == 1
+    assert _count(temp_db, "chunks") == 0
+    assert _count(temp_db, "summaries") == 0
+    with db_connection(temp_db) as conn:
+        row = get_paper_by_hash(conn, "h-failed")
+    assert row["id"] == new_id
+    assert row["status"] == "pending"
