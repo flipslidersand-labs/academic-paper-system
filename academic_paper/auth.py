@@ -83,9 +83,15 @@ class PreAuthBodyGuard:
     lets an unauthenticated client make the server read (and spool to disk) an arbitrarily large upload.
     This checks the X-API-Key header first and answers 401/403 without touching the body. The route's own
     ``require_scope`` stays in place as a second check. Only ``POST /papers/ingest`` takes a body.
+
+    Once authenticated, a ``Content-Length`` above ``max_upload_mb`` plus ``MULTIPART_MARGIN`` is answered 413
+    without reading the body (#892); the margin covers multipart boundaries and form fields so a file exactly at
+    the limit is not refused here. Requests without a usable Content-Length fall through to the route's
+    byte-counting check.
     """
 
     GUARDED: dict[tuple[str, str], frozenset[Scope]] = {("POST", "/papers/ingest"): frozenset({Scope.INGEST})}
+    MULTIPART_MARGIN = 1024 * 1024
 
     def __init__(self, app) -> None:
         self.app = app
@@ -103,5 +109,13 @@ class PreAuthBodyGuard:
             failure = auth_failure(provided, required)
             if failure is not None:
                 await JSONResponse({"detail": failure[1]}, status_code=failure[0])(scope, receive, send)
+                return
+            # Authenticated: refuse a declared oversize body before Starlette spools it to disk (#892).
+            # No/invalid Content-Length (chunked) is left to stream_upload_to_tmp, which counts the bytes.
+            max_mb = get_settings().max_upload_mb
+            declared = next((v for k, v in scope["headers"] if k == b"content-length"), b"")
+            if declared.isdigit() and int(declared) > max_mb * 1024 * 1024 + self.MULTIPART_MARGIN:
+                detail = f"File too large (max {max_mb} MB)"
+                await JSONResponse({"detail": detail}, status_code=413)(scope, receive, send)
                 return
         await self.app(scope, receive, send)
