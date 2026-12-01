@@ -105,16 +105,19 @@ def register_paper(file_name: str, file_hash: str, metadata_factory: Callable[[]
     row would pull it out from under the running job and its compensating Qdrant
     delete could wipe the new paper's shared points (#496); stale 'pending' rows from
     a killed server are turned 'failed' at startup. ``metadata_factory`` is called
-    only after the duplicate check so metadata validation errors keep their order.
+    only after the duplicate check so metadata validation errors keep their order,
+    and before the failed row is purged: delete_paper commits, so a validation error
+    (HTTP 422) raised afterwards would lose the failed row and its data (#892).
     """
     with db_connection(get_settings().academic_db) as conn:
         existing = get_paper_by_hash(conn, file_hash)
+        if existing and existing["status"] in ("indexed", "pending"):
+            raise DuplicatePaperError(existing["status"])
+        metadata = metadata_factory()
         if existing:
-            if existing["status"] in ("indexed", "pending"):
-                raise DuplicatePaperError(existing["status"])
             # 'failed' row — purge and re-ingest
             delete_paper(conn, existing["id"])
-        return save_paper(conn, file_name, file_hash, **metadata_factory())
+        return save_paper(conn, file_name, file_hash, **metadata)
 
 
 class CancelledAfterIndexed(asyncio.CancelledError):
