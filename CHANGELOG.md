@@ -59,3 +59,9 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - Refactoring for maintainability: the server was split into routers and service layers (ingest, summary, search), settings access moved to `get_settings()`, raw SQL moved into the database module, and duplicated collector and retry logic was consolidated.
 - A failed ingest job is no longer visible with `status=failed` and `finished_at=null` while the compensation steps run ([#903](https://github.com/flipslidersand-labs/academic-paper-system/pull/903)).
 - When an ingest is cancelled after the database write has completed, the job error now says the paper is indexed instead of leaving the mismatch silent ([#896](https://github.com/flipslidersand-labs/academic-paper-system/pull/896)).
+- Jobs that were still pending or running when the server restarted are marked `failed` with a `finished_at` timestamp, so they count toward the in-memory retention limit and no longer show `status=failed` with `finished_at=null` ([#914](https://github.com/flipslidersand-labs/academic-paper-system/pull/914)).
+- Re-ingesting a failed paper now validates the metadata before deleting the old row, so a 422 for invalid `authors` or `categories` no longer removes the failed paper and its chunks and summary ([#917](https://github.com/flipslidersand-labs/academic-paper-system/pull/917)).
+
+### Removed
+
+- Unused wrapper functions and imports in `academic_paper/server.py` left over from the router and service split; the tests that called them now call the service layer directly ([#919](https://github.com/flipslidersand-labs/academic-paper-system/pull/919)).
