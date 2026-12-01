@@ -1737,7 +1737,7 @@ def test_search_q_accepts_max_length(client, temp_db):
 
 
 def test_run_ingest_unlinks_tmpfile_when_job_missing(tmp_path):
-    """_run_ingest owns tmp cleanup even when the job is gone (early return) (#454)."""
+    """run_ingest owns tmp cleanup even when the job is gone (early return) (#454)."""
     import asyncio
 
     from academic_paper.jobs import job_store
