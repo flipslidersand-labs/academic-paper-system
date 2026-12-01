@@ -24,7 +24,7 @@ on:
 
 concurrency:
   group: license-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -35,7 +35,7 @@ env:
 jobs:
   licenses:
     # Pure-Python job (no docker socket needed), so follow the org-wide runner var
-    # with an ubuntu-latest fallback, same resolution as qa-workflows python-test.yml.
+    # (vars.GATE_RUNNER) as-is; there is no ubuntu-latest fallback.
     runs-on: ${{ vars.GATE_RUNNER }}
     timeout-minutes: 15
     env:
