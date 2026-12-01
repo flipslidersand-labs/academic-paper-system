@@ -1737,14 +1737,26 @@ def test_search_q_accepts_max_length(client, temp_db):
 
 
 def test_run_ingest_unlinks_tmpfile_when_job_missing(tmp_path):
-    """_run_ingest owns tmp cleanup even when the job is gone (early return) (#454)."""
+    """run_ingest owns tmp cleanup even when the job is gone (early return) (#454)."""
     import asyncio
 
-    from academic_paper.server import _run_ingest
+    from academic_paper.jobs import job_store
+    from academic_paper.services.ingest_service import run_ingest
 
     pdf = tmp_path / "leak.pdf"
     pdf.write_bytes(b"%PDF-1.4")
-    asyncio.run(_run_ingest("no-such-job", str(pdf), 1, "h", "f.pdf"))
+    asyncio.run(
+        run_ingest(
+            "no-such-job",
+            str(pdf),
+            1,
+            "h",
+            "f.pdf",
+            embedder=MagicMock(),
+            vector_store=MagicMock(),
+            job_store=job_store,
+        )
+    )
     assert not pdf.exists()
 
 
@@ -1752,7 +1764,8 @@ def test_run_ingest_unlinks_tmpfile_when_persist_fails(tmp_path):
     """A failing initial job persist must not leak the temp PDF (#454)."""
     import asyncio
 
-    from academic_paper.server import _run_ingest
+    from academic_paper.jobs import job_store
+    from academic_paper.services.ingest_service import run_ingest
 
     pdf = tmp_path / "leak2.pdf"
     pdf.write_bytes(b"%PDF-1.4")
@@ -1762,7 +1775,11 @@ def test_run_ingest_unlinks_tmpfile_when_persist_fails(tmp_path):
         patch("academic_paper.server.job_store.persist", AsyncMock(side_effect=RuntimeError("db"))),
     ):
         # persist 失敗はログ化して握る (#725)。例外は伝播せず、tmp も消える。
-        asyncio.run(_run_ingest("j", str(pdf), 1, "h", "f.pdf"))
+        asyncio.run(
+            run_ingest(
+                "j", str(pdf), 1, "h", "f.pdf", embedder=MagicMock(), vector_store=MagicMock(), job_store=job_store
+            )
+        )
     assert not pdf.exists()
 
 

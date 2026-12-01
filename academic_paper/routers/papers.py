@@ -125,7 +125,7 @@ async def ingest_paper(
                 raise  # re-raise the original CancelledError, not the compensation failure
             except Exception as e:
                 logger.exception("Synchronous ingest failed for paper_id=%s", paper_id)
-                # _ingest_pipeline already compensates Qdrant on save_chunks failure;
+                # ingest_service.ingest_pipeline already compensates Qdrant on save_chunks failure;
                 # compensate here for embed/upsert errors that leave no Qdrant data.
                 await _compensate_failed_ingest(vector_store, paper_id)
                 raise _http_exc_for(e, "Ingest failed: check PDF content and try again")
@@ -156,7 +156,7 @@ async def ingest_paper(
             raise
         keep_tmp = True  # background task now owns tmp cleanup
         # A task cancelled before its first step (shutdown) never enters
-        # _run_ingest's try/finally, so also unlink when the task completes (#454).
+        # ingest_service.run_ingest's try/finally, so also unlink when the task completes (#454).
         task.add_done_callback(lambda _t, p=tmp_path: ingest_service.unlink_quiet(p))
         if active is not None:
             active.add(task)
