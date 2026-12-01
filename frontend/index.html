@@ -52,8 +52,8 @@
       <button @click="clearSearch()" class="bg-gray-700 hover:bg-gray-600 px-4 py-2 rounded-lg text-sm transition-colors">&#x2715;</button>
     </div>
     <div class="flex gap-2 text-sm">
-      <input type="text" placeholder="著者フィルタ" x-model="filterAuthor" @change="loadPapers()" class="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-blue-500 placeholder-gray-600 w-44">
-      <input type="text" placeholder="カテゴリ (例: cs.AI)" x-model="filterCategory" @change="loadPapers()" class="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-blue-500 placeholder-gray-600 w-48">
+      <input type="text" placeholder="著者フィルタ" x-model="filterAuthor" @change="applyFilter()" class="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-blue-500 placeholder-gray-600 w-44">
+      <input type="text" placeholder="カテゴリ (例: cs.AI)" x-model="filterCategory" @change="applyFilter()" class="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-blue-500 placeholder-gray-600 w-48">
     </div>
   </div>
 
@@ -270,6 +270,11 @@
             if (seq === this._listSeq) this.listError = '論文一覧の取得に失敗しました';
           }
           finally { if (seq === this._listSeq) this.loading = false; }
+        },
+
+        applyFilter() {
+          this.offset = 0;  // result set changes; a stale offset can fall past the end
+          this.loadPapers();
         },
 
         toggleSort() {
