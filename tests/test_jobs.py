@@ -538,6 +538,49 @@ async def test_running_job_converted_to_failed_on_init(temp_db):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("status", ["pending", "running"])
+async def test_reconciled_job_gets_finished_at_and_is_evictable(temp_db, status):
+    """In-flight jobs failed by init() get finished_at (in memory and SQLite) so they can be evicted."""
+    conn = get_connection(temp_db)
+    upsert_job(conn, Job(id="job-crash", status=status, started_at=100.0))
+    conn.close()
+
+    store = JobStore(max_finished_jobs=0)
+    await store.init(temp_db)
+
+    # max_finished_jobs=0: init()'s _evict_finished() drops it only if finished_at is set
+    assert store.get("job-crash") is None
+
+    conn = get_connection(temp_db)
+    rows = load_all_jobs(conn)
+    conn.close()
+    assert rows[0]["status"] == "failed"
+    assert rows[0]["finished_at"] is not None
+    assert rows[0]["finished_at"] >= 100.0
+
+    # Same value in memory and SQLite (loaded back with a store that keeps it)
+    kept = JobStore()
+    await kept.init(temp_db)
+    assert kept.get("job-crash").finished_at == rows[0]["finished_at"]
+
+
+@pytest.mark.anyio
+async def test_reconcile_keeps_finished_at_of_completed_jobs(temp_db):
+    """Already-finished jobs are left untouched by the startup reconcile."""
+    conn = get_connection(temp_db)
+    upsert_job(conn, Job(id="job-done", status="done", started_at=1.0, finished_at=2.0))
+    upsert_job(conn, Job(id="job-failed", status="failed", started_at=1.0, finished_at=3.0, errors=["boom"]))
+    conn.close()
+
+    store = JobStore()
+    await store.init(temp_db)
+
+    assert (store.get("job-done").status, store.get("job-done").finished_at) == ("done", 2.0)
+    failed = store.get("job-failed")
+    assert (failed.status, failed.finished_at, failed.errors) == ("failed", 3.0, ["boom"])
+
+
+@pytest.mark.anyio
 async def test_job_result_survives_restart(temp_db):
     """Job.result (#416) must round-trip through persist() and a fresh init(), not go null.
 

@@ -79,6 +79,8 @@ class JobStore:
                 if job.status in ("pending", "running"):
                     job.status = "failed"
                     job.errors = [*job.errors, "Server restarted while job was in flight"]
+                    # Set together with status so the job is eligible for _evict_finished().
+                    job.finished_at = time.time()
                     upsert_job(conn, job)
                 jobs.append(job)
         return jobs
