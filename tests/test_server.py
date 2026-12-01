@@ -19,21 +19,7 @@ from academic_paper.db import get_chunks, get_connection, save_chunks, save_pape
 from academic_paper.embedder import EmbedderClient
 from academic_paper.jobs import job_store
 from academic_paper.server import _cleanup_orphaned_ingests, app
-
-
-def _wait_for_job(client, job_id, timeout=2.0):
-    """Poll GET /jobs/{job_id} until it leaves pending/running.
-
-    The background ingest job now persists via asyncio.to_thread (#277), so
-    it hands off to a real worker thread instead of running synchronously to
-    completion inline on the event loop before the request handler returns.
-    """
-    deadline = time.monotonic() + timeout
-    job = client.get(f"/jobs/{job_id}").json()
-    while job["status"] in ("pending", "running") and time.monotonic() < deadline:
-        time.sleep(0.01)
-        job = client.get(f"/jobs/{job_id}").json()
-    return job
+from tests.conftest import _wait_for_job, _wait_until
 
 
 @pytest.fixture
@@ -702,8 +688,12 @@ def test_ingest_async_job_failed_on_no_text(client):
     assert job["status"] == "failed"
     assert job["errors"]
 
-    paper = client.get(f"/papers/{body['paper_id']}").json()
-    assert paper["status"] == "failed"
+    # The job turns failed before mark_paper_failed finishes (#903): wait for the paper (#911).
+    def _paper_status():
+        return client.get(f"/papers/{body['paper_id']}").json()["status"]
+
+    _wait_until(lambda: _paper_status() == "failed")
+    assert _paper_status() == "failed"
 
 
 def test_ingest_async_upsert_failure_compensates_qdrant(client):
@@ -731,6 +721,13 @@ def test_ingest_async_upsert_failure_compensates_qdrant(client):
             job = _wait_for_job(client, body["job_id"])
 
         assert job["status"] == "failed"
+        # The job turns failed before mark_paper_failed / compensate_qdrant finish (#903):
+        # wait for both side effects before asserting on them (#911).
+        _wait_until(
+            lambda: (
+                delete_mock.await_count >= 1 and client.get(f"/papers/{body['paper_id']}").json()["status"] == "failed"
+            )
+        )
         delete_mock.assert_awaited_once_with(body["paper_id"])
         assert client.get(f"/papers/{body['paper_id']}").json()["status"] == "failed"
 
