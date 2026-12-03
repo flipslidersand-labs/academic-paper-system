@@ -18,6 +18,7 @@ _REQ = httpx.Request("GET", "http://internal:1")
         (httpx.HTTPStatusError("x", request=_REQ, response=httpx.Response(401, request=_REQ)), "upstream_auth", 502),
         (httpx.ConnectError("x", request=_REQ), "upstream_unavailable", 503),
         (httpx.ReadTimeout("x", request=_REQ), "upstream_timeout", 503),
+        (httpx.RemoteProtocolError("Server disconnected", request=_REQ), "upstream_unavailable", 503),
         (TimeoutError(), "timeout", 504),
         (LLMOutputError("x"), "upstream_protocol", 502),
         (sqlite3.IntegrityError("dup"), "conflict", 409),
