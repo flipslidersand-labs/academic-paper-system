@@ -31,12 +31,15 @@ tracer = get_tracer()
 
 
 def _summary_response(paper_id: int, model: str, summary: dict, cached: bool) -> dict:
-    """Build the summary response; summary fields come from PaperSummary.model_fields."""
+    """Build the summary response; summary fields come from PaperSummary.model_fields.
+
+    A missing key and a NULL column (None) both fall back to the PaperSummary default (#932).
+    """
     defaults = PaperSummary().model_dump()
     return {
         "paper_id": paper_id,
         "model": model,
-        **{f: summary.get(f, defaults[f]) for f in PaperSummary.model_fields},
+        **{f: v if (v := summary.get(f)) is not None else defaults[f] for f in PaperSummary.model_fields},
         "cached": cached,
     }
 

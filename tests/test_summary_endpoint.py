@@ -336,3 +336,40 @@ def test_summary_response_helper_keys_order_and_defaults():
 
     missing = _summary_response(7, "mdl", {}, False)
     assert missing["objective"] == "" and missing["keywords"] == []
+
+
+def test_summary_response_defaults_for_null_columns():
+    """NULL columns (None from SQLite) fall back to the PaperSummary defaults, not null (#932)."""
+    from academic_paper.services.summary_service import _summary_response
+
+    resp = _summary_response(7, "mdl", {"objective": None, "keywords": None, "method": "m"}, True)
+    assert resp["objective"] == ""
+    assert resp["keywords"] == []
+    assert resp["method"] == "m"
+    for f in ("results", "limitations"):  # keys absent entirely
+        assert resp[f] == ""
+
+    cols = ("objective", "method", "results", "limitations", "keywords")
+    all_null = _summary_response(7, "mdl", dict.fromkeys(cols), True)
+    assert [all_null[f] for f in ("objective", "method", "results", "limitations")] == ["", "", "", ""]
+    assert all_null["keywords"] == []
+
+
+def test_get_summary_null_columns_returns_defaults(client, temp_db):
+    """GET /papers/{id}/summary on a row with NULL columns returns ""/[] instead of null (#932)."""
+    conn = get_connection(temp_db)
+    paper_id = save_paper(conn, "test.pdf", "hash123")
+    conn.execute(
+        "INSERT INTO summaries (paper_id, model, objective, method, results, limitations, keywords, created_at)"
+        " VALUES (?, 'mdl', NULL, NULL, NULL, NULL, NULL, '2026-01-01T00:00:00')",
+        (paper_id,),
+    )
+    conn.commit()
+    conn.close()
+
+    response = client.get(f"/papers/{paper_id}/summary")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["objective"] == "" and data["method"] == ""
+    assert data["results"] == "" and data["limitations"] == ""
+    assert data["keywords"] == []
