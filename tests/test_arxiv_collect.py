@@ -27,6 +27,19 @@ def test_verify_arxiv_id_match_and_mismatch(monkeypatch):
     assert arxiv_collect.verify_arxiv_id(b"%PDF-", "2005.11401v4") is False
 
 
+def test_verify_arxiv_id_strips_version_only_suffix(monkeypatch):
+    # Old-style IDs contain a "v" inside the category ("solv-int"); only the trailing vN is a version (#935)
+    monkeypatch.setattr(arxiv_collect, "_extract_first_page_text", lambda content: "ignored")
+    monkeypatch.setattr(arxiv_collect, "find_arxiv_id_in_text", lambda text: "solv-int/9901001")
+    assert arxiv_collect.verify_arxiv_id(b"%PDF-", "solv-int/9901001v1") is True
+    assert arxiv_collect.verify_arxiv_id(b"%PDF-", "solv-int/9901001") is True
+    monkeypatch.setattr(arxiv_collect, "find_arxiv_id_in_text", lambda text: "hep-th/9901001")
+    assert arxiv_collect.verify_arxiv_id(b"%PDF-", "hep-th/9901001v2") is True
+    monkeypatch.setattr(arxiv_collect, "find_arxiv_id_in_text", lambda text: "2410.10071")
+    assert arxiv_collect.verify_arxiv_id(b"%PDF-", "2410.10071v2") is True
+    assert arxiv_collect.verify_arxiv_id(b"%PDF-", "solv-int/9901001v1") is False
+
+
 def test_extract_first_page_text_hang_times_out(monkeypatch):
     """A pdfplumber extraction that hangs (e.g. malicious PDF) must not block
     the caller forever — the call returns None once the deadline passes (#307)."""
