@@ -98,7 +98,8 @@ def fetch_papers(
             pid = paper.get("paperId", "")
             if not pid or pid in seen:
                 continue
-            if not paper.get("openAccessPdf"):
+            # openAccessPdf may be a dict without a usable url ({"url": None} / {"url": ""} / {}).
+            if not (paper.get("openAccessPdf") or {}).get("url"):
                 continue
             seen.add(pid)
             papers.append(paper)

@@ -80,7 +80,9 @@ class JobStore:
                     job.status = "failed"
                     job.errors = [*job.errors, "Server restarted while job was in flight"]
                     # Set together with status so the job is eligible for _evict_finished().
-                    job.finished_at = time.time()
+                    # Keep an existing value (e.g. a cancelled summarize-all) as the real end time.
+                    if job.finished_at is None:
+                        job.finished_at = time.time()
                     upsert_job(conn, job)
                 jobs.append(job)
         return jobs
