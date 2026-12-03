@@ -173,6 +173,28 @@ async def test_gemini_client_retries_on_remote_protocol_error(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_llm_calls_use_shared_attempts(monkeypatch):
+    """Gemini and Ollama pass retry.LLM_ATTEMPTS / LLM_BASE_DELAY, not their own literals (#960)."""
+    from academic_paper import retry
+
+    monkeypatch.setattr(retry, "LLM_ATTEMPTS", 5)
+    monkeypatch.setattr(retry, "LLM_BASE_DELAY", 0.25)
+    response = MagicMock()
+    response.text = "ok"
+    fake = AsyncMock(return_value=response)
+    monkeypatch.setattr("academic_paper.llm.async_with_retry", fake)
+
+    with patch("google.genai.Client"):
+        await GeminiClient(api_key="test-key").generate("p")
+    await OllamaClient(base_url="http://localhost:11434", model="m", client=AsyncMock()).generate("p")
+
+    assert fake.call_count == 2
+    for call in fake.call_args_list:
+        assert call.kwargs["attempts"] == 5
+        assert call.kwargs["base_delay"] == 0.25
+
+
+@pytest.mark.anyio
 async def test_ollama_client_generate():
     """Test OllamaClient.generate() fallback path (per-call AsyncClient)."""
     with patch("academic_paper.llm.httpx.AsyncClient") as mock_async_client:

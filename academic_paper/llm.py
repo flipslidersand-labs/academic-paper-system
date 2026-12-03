@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 import httpx
 from google.genai import errors as genai_errors
 
+from academic_paper import retry
 from academic_paper.config import get_settings
 from academic_paper.http_client import client_or_temporary
 from academic_paper.retry import async_with_retry
@@ -101,8 +102,8 @@ class GeminiClient(BaseLLMClient):
             self.client.models.generate_content,
             model=self.model,
             contents=full_prompt,
-            attempts=3,
-            base_delay=1.0,
+            attempts=retry.LLM_ATTEMPTS,
+            base_delay=retry.LLM_BASE_DELAY,
             exceptions=_GEMINI_RETRYABLE,
         )
         text = response.text
@@ -208,8 +209,8 @@ class OllamaClient(BaseLLMClient):
                 client,
                 prompt,
                 system,
-                attempts=3,
-                base_delay=1.0,
+                attempts=retry.LLM_ATTEMPTS,
+                base_delay=retry.LLM_BASE_DELAY,
                 exceptions=_OLLAMA_RETRYABLE,
             )
 

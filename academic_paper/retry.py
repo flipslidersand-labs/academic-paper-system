@@ -46,6 +46,22 @@ async def to_thread_cancellable(fn, *args, **kwargs):
         _cancel_event.reset(token)
 
 
+# Retry policy shared by the LLM clients (llm.py) and the llm_generate_timeout floor
+# (config.py), so the two cannot drift apart (#960). Read as module attributes
+# (retry.LLM_ATTEMPTS), not copied with `from ... import`.
+LLM_ATTEMPTS = 3
+LLM_BASE_DELAY = 1.0
+
+
+def total_backoff(attempts: int, base_delay: float) -> float:
+    """Sum of the waits with_retry/async_with_retry sleep when every attempt fails.
+
+    There is one wait between consecutive attempts (none after the last), each
+    double the previous: base_delay * (1 + 2 + ... + 2**(attempts-2)).
+    """
+    return sum(base_delay * (2**i) for i in range(max(attempts - 1, 0)))
+
+
 def _delay_or_raise(attempt: int, attempts: int, base_delay: float, exc: BaseException) -> float:
     """Return the backoff delay for a failed attempt, or re-raise on the final one."""
     if attempt == attempts:
