@@ -313,6 +313,7 @@ def main() -> None:
         papers,
         lambda client, paper: ingest_paper(client, paper, args.api_url, poll_timeout=args.poll_timeout),
         args.summary_file,
+        label_keys=("arxiv_id",),
     )
 
 
