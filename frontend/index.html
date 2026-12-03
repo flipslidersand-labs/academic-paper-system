@@ -65,6 +65,12 @@
     <div x-show="listError" x-text="listError" class="text-center py-4 text-red-400 text-sm"></div>
 
     <!-- Search results -->
+    <div x-show="!loading && searched && searchResults.length === 0">
+      <div class="flex items-center justify-between mb-3">
+        <p class="text-xs text-gray-500">検索結果 <span class="text-gray-300">0</span> 件 &mdash; 該当なし</p>
+        <button @click="clearSearch()" class="text-xs text-blue-400 hover:text-blue-300">一覧に戻る</button>
+      </div>
+    </div>
     <div x-show="!loading && searchResults.length > 0">
       <div class="flex items-center justify-between mb-3">
         <p class="text-xs text-gray-500">検索結果 <span class="text-gray-300" x-text="searchResults.length"></span> 件 &mdash; mode: <span x-text="searchMode"></span></p>
@@ -91,7 +97,7 @@
     </div>
 
     <!-- Paper list -->
-    <div x-show="!loading && searchResults.length === 0">
+    <div x-show="!loading && !searched">
       <div class="flex items-center justify-between mb-3">
         <p class="text-xs text-gray-500">全 <span class="text-gray-300" x-text="total"></span> 件</p>
         <div class="flex items-center gap-2">
@@ -215,7 +221,10 @@
         apiKey: '',
         authError: false,
         listError: '',
+        searched: false,
         _listSeq: 0,
+        _searchSeq: 0,
+        _summarySeq: 0,
 
         // API key (X-API-Key) is kept in localStorage and sent on every API call (#386).
         // The /ui shell itself is public; all data endpoints enforce the key server-side.
@@ -250,6 +259,8 @@
         async loadPapers() {
           this.loading = true;
           this.searchResults = [];
+          this.searched = false;
+          this._searchSeq++;
           this.listError = '';
           const seq = ++this._listSeq;  // drop stale responses when requests overlap (#722)
           try {
@@ -286,45 +297,58 @@
         async doSearch() {
           if (!this.query.trim()) { this.clearSearch(); return; }
           this.loading = true;
+          const seq = ++this._searchSeq;  // drop stale search responses (#965)
           try {
             const p = new URLSearchParams({ q: this.query, mode: this.searchMode, limit: 20 });
             const r = await this.apiFetch('/search?' + p);
+            if (seq !== this._searchSeq) return;
             if (!r.ok) throw new Error(await r.text());
             const data = await r.json();
-            this.searchResults = data.results;
+            if (seq !== this._searchSeq) return;
+            this.searchResults = data.results ?? [];
+            this.searched = true;  // a 0-hit search must show "0 件", not the paper list
           } catch (e) {
-            alert('検索エラー: ' + e.message);
-          } finally { this.loading = false; }
+            if (seq === this._searchSeq) alert('検索エラー: ' + e.message);
+          } finally { if (seq === this._searchSeq) this.loading = false; }
         },
 
         clearSearch() {
           this.query = '';
           this.searchResults = [];
+          this.searched = false;
+          this._searchSeq++;  // an in-flight search must not repopulate after clearing
           this.loadPapers();
         },
 
         async openSummary(paperId) {
-          this.modal = { open: true, loading: true, summary: null, title: '', error: '' };
+          const seq = ++this._summarySeq;  // a later openSummary supersedes this one (#965)
+          const modal = { open: true, loading: true, summary: null, title: '', error: '' };
+          this.modal = modal;
           try {
             const [pr, cached] = await Promise.all([
               this.apiFetch('/papers/' + paperId),
               this.apiFetch('/papers/' + paperId + '/summary'),
             ]);
+            if (seq !== this._summarySeq) return;
             const paper = await pr.json();
+            if (seq !== this._summarySeq) return;
             this.modal.title = paper.title || paper.file_name;
             // Cache miss → generation moved to POST (#140)
             const sr = cached.status === 404 && pr.ok
               ? await this.apiFetch('/papers/' + paperId + '/summary', { method: 'POST' })
               : cached;
+            if (seq !== this._summarySeq) return;
             if (sr.status === 503) {
               this.modal.error = 'LLM 未設定のため要約できません（LLM を設定して再試行してください）';
               return;
             }
             if (!sr.ok) { this.modal.error = 'エラー ' + sr.status; return; }
-            this.modal.summary = await sr.json();
+            const summary = await sr.json();
+            if (seq !== this._summarySeq) return;
+            this.modal.summary = summary;
           } catch (e) {
-            this.modal.error = e.message;
-          } finally { this.modal.loading = false; }
+            if (seq === this._summarySeq) this.modal.error = e.message;
+          } finally { if (seq === this._summarySeq) this.modal.loading = false; }
         },
 
         prevPage() {
