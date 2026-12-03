@@ -8,8 +8,13 @@ from academic_paper.config import get_settings
 from academic_paper.http_client import client_or_temporary
 from academic_paper.retry import async_with_retry
 
-_GEMINI_RETRYABLE = (genai_errors.ServerError, httpx.NetworkError, httpx.TimeoutException)
-_OLLAMA_RETRYABLE = (httpx.NetworkError, httpx.TimeoutException)
+_GEMINI_RETRYABLE = (
+    genai_errors.ServerError,
+    httpx.NetworkError,
+    httpx.TimeoutException,
+    httpx.RemoteProtocolError,
+)
+_OLLAMA_RETRYABLE = (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError)
 
 GEMINI_MODEL = "gemini-2.0-flash"  # default for settings.gemini_model
 
@@ -174,7 +179,18 @@ class OllamaClient(BaseLLMClient):
             },
         )
         response.raise_for_status()
-        return response.json().get("response", "")
+        # A 200 with an unexpected body (proxy HTML page, JSON array, non-str "response") is an
+        # upstream protocol failure (502), not client input (400) or an opaque 500 (#945).
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise LLMOutputError("Ollama returned a non-JSON response body") from exc
+        if not isinstance(body, dict):
+            raise LLMOutputError(f"Ollama returned a JSON {type(body).__name__}, expected an object")
+        text = body.get("response", "")
+        if not isinstance(text, str):
+            raise LLMOutputError(f"Ollama 'response' field is {type(text).__name__}, expected str")
+        return text
 
     async def generate(self, prompt: str, system: str = "") -> str:
         """Generate text using Ollama API.
