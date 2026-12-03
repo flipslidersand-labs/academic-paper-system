@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from academic_paper.llm import BaseLLMClient, GeminiClient, OllamaClient, get_llm_client
+from academic_paper.errors import classify_error
+from academic_paper.llm import BaseLLMClient, GeminiClient, LLMOutputError, OllamaClient, get_llm_client
 
 
 def _response(status=200, json_body=None):
@@ -34,6 +35,39 @@ async def test_ollama_missing_response_key_returns_empty_string():
     http.post.return_value = _response(200, {})
     client = OllamaClient(base_url="http://ollama", model="m", client=http)
     assert await client.generate("p") == ""
+
+
+def _raw_response(content: bytes):
+    request = httpx.Request("POST", "http://ollama/api/generate")
+    return httpx.Response(200, content=content, request=request)
+
+
+async def _assert_502_llm_output_error(response):
+    http = AsyncMock()
+    http.post.return_value = response
+    client = OllamaClient(base_url="http://ollama", model="m", client=http)
+    with pytest.raises(LLMOutputError) as exc_info:
+        await client.generate("p")
+    info = classify_error(exc_info.value)
+    assert info.status == 502
+    assert info.kind == "upstream_protocol"
+    assert http.post.call_count == 1  # protocol errors are not retried
+
+
+@pytest.mark.anyio
+async def test_ollama_non_json_200_raises_llm_output_error():
+    await _assert_502_llm_output_error(_raw_response(b"<html>502 Bad Gateway</html>"))
+
+
+@pytest.mark.anyio
+async def test_ollama_json_array_raises_llm_output_error():
+    await _assert_502_llm_output_error(_response(200, ["response"]))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("value", [123, None, ["a"], {"k": "v"}])
+async def test_ollama_non_string_response_raises_llm_output_error(value):
+    await _assert_502_llm_output_error(_response(200, {"response": value}))
 
 
 @pytest.mark.anyio
