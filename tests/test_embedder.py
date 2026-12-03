@@ -158,6 +158,53 @@ async def test_embed_retries_on_read_timeout():
 
 
 @pytest.mark.anyio
+async def test_embed_retries_on_remote_protocol_error():
+    """RemoteProtocolError (server closed a keep-alive connection) is not a NetworkError/TimeoutException
+    but is transient, so it must be retried (#943)."""
+    call_count = [0]
+
+    async def _side_effect(request):
+        call_count[0] += 1
+        if call_count[0] < 2:
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.", request=request)
+        return httpx.Response(200, json={"vectors": [[0.1, 0.2]]})
+
+    with respx.mock:
+        respx.post("http://localhost:9092/embed/batch").mock(side_effect=_side_effect)
+        persistent = httpx.AsyncClient()
+        try:
+            client = EmbedderClient(base_url="http://localhost:9092", api_key="key", client=persistent)
+            result = await client.embed(["hello"])
+        finally:
+            await persistent.aclose()
+
+    assert call_count[0] == 2
+    assert result == [[0.1, 0.2]]
+
+
+@pytest.mark.anyio
+async def test_embed_does_not_retry_on_unsupported_protocol():
+    """The retry set is narrowed to RemoteProtocolError, not all TransportError subclasses (#943)."""
+    call_count = [0]
+
+    async def _side_effect(request):
+        call_count[0] += 1
+        raise httpx.UnsupportedProtocol("bad scheme", request=request)
+
+    with respx.mock:
+        respx.post("http://localhost:9092/embed/batch").mock(side_effect=_side_effect)
+        persistent = httpx.AsyncClient()
+        try:
+            client = EmbedderClient(base_url="http://localhost:9092", api_key="key", client=persistent)
+            with pytest.raises(httpx.UnsupportedProtocol):
+                await client.embed(["hello"])
+        finally:
+            await persistent.aclose()
+
+    assert call_count[0] == 1
+
+
+@pytest.mark.anyio
 async def test_embed_fallback_client_uses_embedding_timeout():
     """Fallback per-call AsyncClient uses settings.embedding_timeout, not a hardcoded value (#153)."""
     from unittest.mock import patch
