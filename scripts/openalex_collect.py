@@ -34,29 +34,11 @@ FIELDS = ",".join(
         "publication_date",
         "authorships",
         "topics",
-        "abstract_inverted_index",
         "ids",
         "open_access",
         "primary_location",
     ]
 )
-
-
-def reconstruct_abstract(inverted_index: dict | None) -> str:
-    """Reconstruct abstract text from OpenAlex inverted index format.
-
-    The inverted index maps each word to a list of positions:
-    {"word": [pos1, pos2, ...], ...}
-    We sort all (position, word) pairs and join them.
-    """
-    if not inverted_index:
-        return ""
-    pairs: list[tuple[int, str]] = []
-    for word, positions in inverted_index.items():
-        for pos in positions:
-            pairs.append((pos, word))
-    pairs.sort()
-    return " ".join(word for _, word in pairs)
 
 
 def extract_arxiv_id(work: dict) -> str:

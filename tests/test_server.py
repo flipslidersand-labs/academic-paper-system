@@ -759,7 +759,7 @@ def test_ingest_async_job_failed_when_paper_status_update_raises(client):
 def test_safe_error_message_hides_internal_url_and_names_timeouts():
     """Regression (#474): job/score errors must not carry str(exc) (internal URLs),
     and an empty-str TimeoutError is still reported by name."""
-    from academic_paper.server import _safe_error_message
+    from academic_paper.errors import _safe_error_message
 
     req = httpx.Request("POST", "http://10.0.0.5:9092/embed/batch")
     http_err = httpx.HTTPStatusError(
@@ -818,7 +818,7 @@ def test_list_papers_pagination(client, temp_db):
 
 def test_parse_list_field_comma_separated(client):
     """_parse_list_field handles comma-separated strings and JSON decode errors."""
-    from academic_paper.server import _parse_list_field
+    from academic_paper.validators import _parse_list_field
 
     assert _parse_list_field(None) is None
     assert _parse_list_field('["a", "b"]') == ["a", "b"]
@@ -829,7 +829,7 @@ def test_parse_list_field_comma_separated(client):
 def test_parse_list_field_rejects_non_array_json(client):
     """Valid JSON that isn't an array of strings must be rejected, not silently
     CSV-split into corrupted fragments (#231)."""
-    from academic_paper.server import _parse_list_field
+    from academic_paper.validators import _parse_list_field
 
     for value in ('{"name": "Alice"}', "42", "true", '"just a string"', "[1, 2, 3]"):
         with pytest.raises(HTTPException) as exc_info:
@@ -840,7 +840,7 @@ def test_parse_list_field_rejects_non_array_json(client):
 def test_validate_published_date_rejects_out_of_range():
     """_validate_published_date rejects future dates and unreasonably old ones,
     even when they are formally valid ISO dates (#271)."""
-    from academic_paper.server import _validate_published_date
+    from academic_paper.validators import _validate_published_date
 
     _validate_published_date(None)
     _validate_published_date("2024-01-15")
@@ -878,7 +878,7 @@ def test_validate_published_date_rejects_out_of_range():
 def test_validate_published_date_rejects_non_canonical_format(value):
     """Only canonical YYYY-MM-DD is accepted; fromisoformat's looser forms
     (basic format, ISO week dates) would be stored verbatim (#851)."""
-    from academic_paper.server import _validate_published_date
+    from academic_paper.validators import _validate_published_date
 
     with pytest.raises(HTTPException) as exc_info:
         _validate_published_date(value)
@@ -897,7 +897,7 @@ def test_validate_published_date_rejects_non_canonical_format(value):
 )
 def test_validate_published_date_boundaries(value, ok):
     """Accepted boundary values pass; impossible calendar dates are 422 (#851)."""
-    from academic_paper.server import _validate_published_date
+    from academic_paper.validators import _validate_published_date
 
     if ok:
         _validate_published_date(value)
@@ -909,7 +909,7 @@ def test_validate_published_date_boundaries(value, ok):
 
 def test_sanitize_text_strips_control_chars():
     """_sanitize_text removes control chars (incl. newlines) from external metadata (#233)."""
-    from academic_paper.server import _sanitize_text
+    from academic_paper.validators import _sanitize_text
 
     assert _sanitize_text(None) is None
     assert _sanitize_text("Normal Title") == "Normal Title"
@@ -920,7 +920,7 @@ def test_sanitize_text_strips_control_chars():
 
 def test_parse_list_field_strips_control_chars():
     """_parse_list_field sanitizes each item of authors/categories (#233)."""
-    from academic_paper.server import _parse_list_field
+    from academic_paper.validators import _parse_list_field
 
     assert _parse_list_field('["A\\nlice", "Bob"]') == ["A lice", "Bob"]
     assert _parse_list_field("A\nlice,Bob\r\n") == ["A lice", "Bob"]
@@ -1151,7 +1151,7 @@ def test_http_exc_for_maps_embedding_count_mismatch_to_502():
     ValueError 400 branch — it is an upstream protocol failure, not bad client
     input (#336)."""
     from academic_paper.embedder import EmbeddingCountMismatchError
-    from academic_paper.server import _http_exc_for
+    from academic_paper.errors import _http_exc_for
 
     exc = _http_exc_for(EmbeddingCountMismatchError("3 vectors for 4 texts"), "fallback")
     assert exc.status_code == 502
@@ -1161,7 +1161,7 @@ def test_http_exc_for_maps_embedding_response_error_to_502():
     """A malformed 200 from embedding-svc (non-JSON / missing vectors) is an upstream
     protocol failure: 502, not the ValueError 400 or the catch-all 500 (#644)."""
     from academic_paper.embedder import EmbeddingResponseError
-    from academic_paper.server import _http_exc_for
+    from academic_paper.errors import _http_exc_for
 
     exc = _http_exc_for(EmbeddingResponseError("non-JSON body"), "fallback")
     assert exc.status_code == 502
@@ -1169,7 +1169,7 @@ def test_http_exc_for_maps_embedding_response_error_to_502():
 
 def test_http_exc_for_still_maps_plain_value_error_to_400():
     """_http_exc_for keeps ordinary ValueError (input validation) at 400 (#148)."""
-    from academic_paper.server import _http_exc_for
+    from academic_paper.errors import _http_exc_for
 
     exc = _http_exc_for(ValueError("no text"), "fallback")
     assert exc.status_code == 400
