@@ -130,6 +130,49 @@ async def test_ollama_client_retries_on_timeout(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_ollama_retries_on_remote_protocol_error(monkeypatch):
+    """RemoteProtocolError (Server disconnected) from Ollama is retried and succeeds (#943)."""
+    monkeypatch.setattr("academic_paper.retry.asyncio.sleep", AsyncMock())
+    mock_response = MagicMock()
+    mock_response.json.return_value = {"response": "Test response from Ollama"}
+
+    persistent_client = AsyncMock()
+    persistent_client.post.side_effect = [
+        httpx.RemoteProtocolError("Server disconnected without sending a response."),
+        mock_response,
+    ]
+
+    client = OllamaClient(base_url="http://localhost:11434", model="mistral", client=persistent_client)
+    result = await client.generate("Test prompt", system="System message")
+
+    assert result == "Test response from Ollama"
+    assert persistent_client.post.call_count == 2
+
+
+@pytest.mark.anyio
+async def test_gemini_client_retries_on_remote_protocol_error(monkeypatch):
+    """RemoteProtocolError from generate_content is retried and succeeds (#943)."""
+    monkeypatch.setattr("academic_paper.retry.asyncio.sleep", AsyncMock())
+
+    with patch("google.genai.Client") as mock_genai_client:
+        mock_client_instance = MagicMock()
+        mock_genai_client.return_value = mock_client_instance
+
+        mock_response = MagicMock()
+        mock_response.text = "Test response from Gemini"
+        mock_client_instance.models.generate_content.side_effect = [
+            httpx.RemoteProtocolError("Server disconnected without sending a response."),
+            mock_response,
+        ]
+
+        client = GeminiClient(api_key="test-key")
+        result = await client.generate("Test prompt", system="System message")
+
+        assert result == "Test response from Gemini"
+        assert mock_client_instance.models.generate_content.call_count == 2
+
+
+@pytest.mark.anyio
 async def test_ollama_client_generate():
     """Test OllamaClient.generate() fallback path (per-call AsyncClient)."""
     with patch("academic_paper.llm.httpx.AsyncClient") as mock_async_client:

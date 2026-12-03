@@ -176,6 +176,39 @@ def test_download_pdf_rejects_body_without_pdf_magic_number():
             pass
 
 
+def test_download_pdf_rejects_empty_body(tmp_path, monkeypatch):
+    """A 200 response with Content-Type application/pdf and a 0-byte body yields no
+    chunk from iter_bytes, so the %PDF- check inside the loop never ran. It must be
+    rejected with a clear message and leave no temp file behind (#936)."""
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+
+    class _EmptyBodyResp:
+        headers = {"content-type": "application/pdf"}
+
+        def raise_for_status(self):
+            pass
+
+        def iter_bytes(self, chunk_size=65536):
+            return iter(())
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+    class _FakeClient:
+        trust_env = False
+
+        def stream(self, method, url, **kwargs):
+            return _EmptyBodyResp()
+
+    with pytest.raises(ValueError, match="empty body"):
+        with download_pdf(_FakeClient(), "http://example.com/paper.pdf") as _:
+            pytest.fail("download_pdf must not yield a path for an empty body")
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_download_pdf_raises_when_size_exceeds_limit():
     """Streaming aborts as soon as cumulative bytes exceed max_mb, without buffering the rest."""
 
@@ -608,16 +641,24 @@ def test_run_collect_includes_fetch_error_in_summary(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_paper_label_prefers_arxiv_id():
-    assert _paper_label({"arxiv_id": "2001.12345", "id": "other"}) == "2001.12345"
+def test_paper_label_prefers_first_key():
+    assert _paper_label({"k1": "2001.12345", "k2": "other"}, ("k1", "k2")) == "2001.12345"
 
 
-def test_paper_label_falls_back_to_id():
-    assert _paper_label({"id": "W123"}) == "W123"
+def test_paper_label_falls_back_to_next_key():
+    assert _paper_label({"k2": "W123"}, ("k1", "k2")) == "W123"
 
 
 def test_paper_label_unknown():
-    assert _paper_label({}) == "?"
+    assert _paper_label({}, ("k1",)) == "?"
+
+
+def test_paper_label_ignores_keys_not_given():
+    assert _paper_label({"arxiv_id": "2001.12345", "id": "x"}, ()) == "?"
+
+
+def test_paper_label_truncates_to_16_chars():
+    assert _paper_label({"k": "0123456789abcdefXYZ"}, ("k",)) == "0123456789abcdef"
 
 
 # ---------------------------------------------------------------------------
@@ -921,12 +962,12 @@ def test_ingest_downloaded_closes_download_client_before_ingest(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _run_collect_capture(papers, ingest_fn, capsys):
+def _run_collect_capture(papers, ingest_fn, capsys, **kwargs):
     with patch("_collect_common.httpx.Client") as mock_cls:
         mock_cls.return_value.__enter__ = lambda s: s
         mock_cls.return_value.__exit__ = MagicMock(return_value=False)
         try:
-            run_collect("Test", papers, ingest_fn, None)
+            run_collect("Test", papers, ingest_fn, None, **kwargs)
         except SystemExit:
             pass
     return capsys.readouterr()
@@ -946,11 +987,40 @@ def test_run_collect_strips_control_chars_from_exception_and_paper_label(capsys)
     def _fail(client, paper):
         raise RuntimeError("boom\n  OK   [forged] injected\r\x1b[2J")
 
-    err = _run_collect_capture([{"arxiv_id": "2401.0001\nX", "title": "t"}], _fail, capsys).err
+    err = _run_collect_capture(
+        [{"arxiv_id": "2401.0001\nX", "title": "t"}], _fail, capsys, label_keys=("arxiv_id",)
+    ).err
     err_lines = err.splitlines()
     assert len(err_lines) == 1  # exception text and label stay on one line
     assert err_lines[0].startswith("  ERR")
     assert "\x1b" not in err and "\r" not in err
+
+
+def test_run_collect_failure_label_uses_label_keys(capsys):
+    def _fail(client, paper):
+        raise RuntimeError("boom")
+
+    paper = {"arxiv_id": "should-not-show", "id": "nor-this", "pmc_id": "1234567", "title": "t"}
+    err = _run_collect_capture([paper], _fail, capsys, label_keys=("pmc_id",)).err
+    assert "  ERR  [1234567] boom" in err
+    assert "should-not-show" not in err and "nor-this" not in err
+
+
+def test_run_collect_failure_label_respects_key_order_and_16_char_cut(capsys):
+    def _fail(client, paper):
+        raise RuntimeError("boom")
+
+    paper = {"b": "0123456789abcdefXYZ", "title": "t"}
+    err = _run_collect_capture([paper], _fail, capsys, label_keys=("a", "b")).err
+    assert "  ERR  [0123456789abcdef] boom" in err
+
+
+def test_run_collect_failure_label_default_is_question_mark(capsys):
+    def _fail(client, paper):
+        raise RuntimeError("boom")
+
+    err = _run_collect_capture([{"arxiv_id": "2401.0001", "id": "W1", "title": "t"}], _fail, capsys).err
+    assert "  ERR  [?] boom" in err
 
 
 def test_run_collect_plain_output_unchanged(capsys):
@@ -976,7 +1046,11 @@ def test_run_collect_summary_detail_keeps_raw_label_and_error(tmp_path):
         mock_cls.return_value.__exit__ = MagicMock(return_value=False)
         with pytest.raises(SystemExit):
             run_collect(
-                "Test", [{"n": 0, "title": "a"}, {"n": 1, "title": "b", "arxiv_id": "9\n9"}], _ingest, str(summary)
+                "Test",
+                [{"n": 0, "title": "a"}, {"n": 1, "title": "b", "arxiv_id": "9\n9"}],
+                _ingest,
+                str(summary),
+                label_keys=("arxiv_id",),
             )
     detail = json.loads(summary.read_text())["detail"]
     assert detail[0]["label"] == raw_label

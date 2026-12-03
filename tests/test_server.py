@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from academic_paper.config import get_settings
-from academic_paper.db import get_chunks, get_connection, save_chunks, save_paper
+from academic_paper.db import get_chunks, get_connection, save_chunks, save_paper, update_paper_status
 from academic_paper.embedder import EmbedderClient
 from academic_paper.jobs import job_store
 from academic_paper.server import _cleanup_orphaned_ingests, app
@@ -1221,6 +1221,7 @@ def test_search_keyword_returns_real_chunk_index(client, temp_db):
     """Regression (#131): keyword mode must return the real chunk_index, not always 0."""
     conn = get_connection(temp_db)
     paper_id = save_paper(conn, "kw.pdf", "hash-kw-idx", title="KW")
+    update_paper_status(conn, paper_id, "indexed")
     save_chunks(
         conn,
         paper_id,

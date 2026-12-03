@@ -518,6 +518,34 @@ def test_openalex_ingest_paper_metadata_source(monkeypatch):
     }
 
 
+# --- #961: each collector passes its own ID keys to run_collect ---
+
+
+def _recorded_label_keys(monkeypatch, module, argv):
+    seen = {}
+    monkeypatch.setattr(module, "run_collect", lambda *a, **k: seen.update(k))
+    monkeypatch.setattr("sys.argv", argv)
+    module.main()
+    return seen["label_keys"]
+
+
+def test_s2_main_passes_paper_id_label_key(monkeypatch):
+    monkeypatch.setattr(semantic_scholar_collect, "fetch_papers", lambda **k: ([{"paperId": "p1"}], None))
+    assert _recorded_label_keys(monkeypatch, semantic_scholar_collect, ["s2"]) == ("paperId",)
+
+
+def test_openalex_main_passes_id_label_key(monkeypatch):
+    monkeypatch.setattr(openalex_collect, "fetch_papers", lambda **k: ([{"id": "https://openalex.org/W1"}], None))
+    assert _recorded_label_keys(monkeypatch, openalex_collect, ["openalex"]) == ("id",)
+
+
+def test_pubmed_main_passes_pmc_id_label_key(monkeypatch):
+    monkeypatch.setattr(pubmed_collect.time, "sleep", lambda s: None)
+    monkeypatch.setattr(pubmed_collect, "fetch_pmc_ids", lambda *a, **k: ["1"])
+    monkeypatch.setattr(pubmed_collect, "fetch_paper_metadata", lambda *a, **k: [{"pmc_id": "1"}])
+    assert _recorded_label_keys(monkeypatch, pubmed_collect, ["pubmed"]) == ("pmc_id",)
+
+
 # --- #528: pubmed uses shared helpers ---
 
 

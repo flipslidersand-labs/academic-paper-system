@@ -32,7 +32,7 @@ class EmbeddingResponseError(Exception):
     """
 
 
-_EMBED_RETRYABLE = (httpx.NetworkError, httpx.TimeoutException, _RetryableStatusError)
+_EMBED_RETRYABLE = (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError, _RetryableStatusError)
 _BATCH_MAX = 256  # embedding-svc /embed/batch hard limit
 
 
