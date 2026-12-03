@@ -45,6 +45,7 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - Upgraded `libzstd1` in the runtime image to clear a HIGH finding reported by Trivy ([#898](https://github.com/flipslidersand-labs/academic-paper-system/pull/898)).
 - The weekly lock-update workflow no longer leaves a write-scoped token in `.git/config` while dependencies are resolved; the token is used only for the final push ([#902](https://github.com/flipslidersand-labs/academic-paper-system/pull/902)).
 - Removed a migration-record JSON with internal columns from the published `docs/`, added a test that rejects internal columns in any `docs/*.json`, and regenerated `docs/papers.json` with the allow-listed columns only ([#894](https://github.com/flipslidersand-labs/academic-paper-system/pull/894), [#904](https://github.com/flipslidersand-labs/academic-paper-system/pull/904)).
+- An authenticated `POST /papers/ingest` whose `Content-Length` exceeds `MAX_UPLOAD_MB` (plus a 1 MiB margin for multipart overhead) is now rejected with 413 before the body is read. Chunked uploads without a length are still stopped by the byte count in the upload stream ([#915](https://github.com/flipslidersand-labs/academic-paper-system/pull/915)).
 
 ### Fixed
 
@@ -61,6 +62,8 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - When an ingest is cancelled after the database write has completed, the job error now says the paper is indexed instead of leaving the mismatch silent ([#896](https://github.com/flipslidersand-labs/academic-paper-system/pull/896)).
 - Jobs that were still pending or running when the server restarted are marked `failed` with a `finished_at` timestamp, so they count toward the in-memory retention limit and no longer show `status=failed` with `finished_at=null` ([#914](https://github.com/flipslidersand-labs/academic-paper-system/pull/914)).
 - Re-ingesting a failed paper now validates the metadata before deleting the old row, so a 422 for invalid `authors` or `categories` no longer removes the failed paper and its chunks and summary ([#917](https://github.com/flipslidersand-labs/academic-paper-system/pull/917)).
+- Changing the author or category filter in the UI now returns to the first page instead of showing an empty list when a later page was open ([#916](https://github.com/flipslidersand-labs/academic-paper-system/pull/916)).
+- CI, vulnerability-scan and license-check runs on `main` are no longer cancelled by a later push; cancellation now applies to pull requests only ([#918](https://github.com/flipslidersand-labs/academic-paper-system/pull/918)).
 
 ### Removed
 
