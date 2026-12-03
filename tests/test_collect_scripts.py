@@ -209,10 +209,20 @@ def test_pubmed_parse_article_without_pmc_id_returns_none():
     assert pubmed_collect._parse_article(ET.fromstring("<article/>")) is None
 
 
-def test_openalex_reconstruct_abstract():
-    inverted = {"deep": [0], "learning": [1], "wins": [2]}
-    assert openalex_collect.reconstruct_abstract(inverted) == "deep learning wins"
-    assert openalex_collect.reconstruct_abstract(None) == ""
+def test_openalex_request_does_not_select_abstract_inverted_index(monkeypatch):
+    """#952: the collector never reads the abstract, so the API request must not ask for it."""
+    assert "abstract_inverted_index" not in openalex_collect.FIELDS.split(",")
+    assert not hasattr(openalex_collect, "reconstruct_abstract")
+
+    captured: dict = {}
+
+    def fake_get(url, params=None, timeout=None):
+        captured.update(params or {})
+        raise RuntimeError("stop after capturing the request")
+
+    monkeypatch.setattr(openalex_collect.httpx, "get", fake_get)
+    openalex_collect.fetch_papers("rag", max_results=1)
+    assert "abstract_inverted_index" not in captured["select"].split(",")
 
 
 def test_openalex_pdf_url_prefers_arxiv():

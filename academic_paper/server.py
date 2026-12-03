@@ -24,13 +24,7 @@ from academic_paper.db import (
     update_paper_status,
 )
 from academic_paper.embedder import EmbedderClient
-from academic_paper.errors import (  # noqa: F401  (_http_exc_for/_safe_error_message re-exported, #614/#615)
-    DomainError,
-    _http_exc_for,
-    _safe_error_message,
-    classify_error,
-    mapped_errors,
-)
+from academic_paper.errors import DomainError, classify_error, mapped_errors
 from academic_paper.jobs import job_store
 from academic_paper.llm import get_llm_client
 from academic_paper.logging_config import configure_logging
@@ -38,17 +32,9 @@ from academic_paper.routers.jobs import router as jobs_router
 from academic_paper.routers.papers import router as papers_router
 from academic_paper.routers.summary import router as summary_router
 from academic_paper.services.search_service import SEARCH_MODES, run_search
-from academic_paper.services.summary_service import (  # noqa: F401  (_summary_response re-exported, #618)
-    _summary_response,
-    chunks_from_db,
-)
+from academic_paper.services.summary_service import chunks_from_db
 from academic_paper.summarizer import RAGSummarizer
 from academic_paper.telemetry import get_tracer, setup_telemetry
-from academic_paper.validators import (  # noqa: F401  (re-exported for backward compat, #614)
-    _parse_list_field,
-    _sanitize_text,
-    _validate_published_date,
-)
 from academic_paper.vector_store import QdrantStore
 
 logger = logging.getLogger(__name__)

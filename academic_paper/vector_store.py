@@ -46,7 +46,7 @@ def _qdrant_retry(fn):
     """Run fn with retries; after the final attempt re-raise the original exception.
 
     _RetryableQdrantError is an internal retry marker. Callers (summarizer fallback,
-    server._http_exc_for) classify UnexpectedResponse / ResponseHandlingException, so it
+    errors._http_exc_for) classify UnexpectedResponse / ResponseHandlingException, so it
     must not leak out (#472, #942).
     """
 

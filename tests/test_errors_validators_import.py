@@ -10,10 +10,16 @@ def test_errors_validators_import_standalone():
     assert result.returncode == 0, result.stderr
 
 
-def test_server_reexports_same_objects():
-    from academic_paper import errors, server, validators
+def test_server_does_not_reexport_helpers():
+    """#952: tests import helpers from their defining modules; server.py keeps no re-exports."""
+    from academic_paper import server
 
-    assert server._http_exc_for is errors._http_exc_for
-    assert server._sanitize_text is validators._sanitize_text
-    assert server._parse_list_field is validators._parse_list_field
-    assert server._validate_published_date is validators._validate_published_date
+    for name in (
+        "_http_exc_for",
+        "_safe_error_message",
+        "_summary_response",
+        "_sanitize_text",
+        "_parse_list_field",
+        "_validate_published_date",
+    ):
+        assert not hasattr(server, name), name
