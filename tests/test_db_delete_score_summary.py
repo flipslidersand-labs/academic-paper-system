@@ -13,6 +13,7 @@ from academic_paper.db import (
     save_summary,
     search_fts,
     update_paper_score,
+    update_paper_status,
 )
 
 
@@ -41,6 +42,8 @@ def _count(conn, table, col, pid):
 def test_delete_paper_removes_fts_rows_and_keeps_other_paper(conn):
     p1 = save_paper(conn, "a.pdf", "h1", title="A")
     p2 = save_paper(conn, "b.pdf", "h2", title="B")
+    update_paper_status(conn, p1, "indexed")
+    update_paper_status(conn, p2, "indexed")
     save_chunks(conn, p1, [_chunk(0, "zebra quantum alpha")])
     save_chunks(conn, p2, [_chunk(0, "zebra quantum beta")])
     save_summary(conn, p1, "m", {"objective": "o"})
@@ -65,6 +68,7 @@ def test_delete_paper_removes_fts_rows_and_keeps_other_paper(conn):
 
 def test_delete_paper_nonexistent_id_is_noop(conn):
     p = save_paper(conn, "a.pdf", "h1")
+    update_paper_status(conn, p, "indexed")
     save_chunks(conn, p, [_chunk(0, "keepme token")])
     delete_paper(conn, 99999)  # must not raise
     assert len(search_fts(conn, "keepme")) == 1

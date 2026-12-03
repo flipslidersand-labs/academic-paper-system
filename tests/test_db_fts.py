@@ -9,6 +9,7 @@ from academic_paper.db import (
     save_chunks,
     save_paper,
     search_fts,
+    update_paper_status,
 )
 
 
@@ -24,6 +25,7 @@ def test_fts_search_returns_results(temp_db):
         file_hash="abc123",
         title="Machine Learning Paper",
     )
+    update_paper_status(conn, paper_id, "indexed")
 
     # Create chunks with searchable content
     chunks = [
@@ -77,6 +79,7 @@ def test_fts_search_with_paper_id_filter(temp_db):
         file_hash="hash1",
         title="Machine Learning Paper",
     )
+    update_paper_status(conn, paper_id_1, "indexed")
 
     paper_id_2 = save_paper(
         conn,
@@ -84,6 +87,7 @@ def test_fts_search_with_paper_id_filter(temp_db):
         file_hash="hash2",
         title="Deep Learning Paper",
     )
+    update_paper_status(conn, paper_id_2, "indexed")
 
     # Create chunks for paper 1
     chunks_1 = [
@@ -150,6 +154,7 @@ def test_fts_search_no_match(temp_db):
         file_hash="abc123",
         title="Machine Learning Paper",
     )
+    update_paper_status(conn, paper_id, "indexed")
 
     # Create chunks with specific content
     chunks = [
@@ -198,6 +203,7 @@ def test_fts_search_handles_special_chars_without_error(temp_db, bad_query):
     init_db(temp_db)
     conn = get_connection(temp_db)
     paper_id = save_paper(conn, file_name="t.pdf", file_hash="h-special", title="T")
+    update_paper_status(conn, paper_id, "indexed")
     save_chunks(
         conn,
         paper_id,
@@ -224,6 +230,7 @@ def test_fts_operator_injection_is_neutralized(temp_db):
     init_db(temp_db)
     conn = get_connection(temp_db)
     paper_id = save_paper(conn, file_name="t.pdf", file_hash="h-or", title="T")
+    update_paper_status(conn, paper_id, "indexed")
     save_chunks(
         conn,
         paper_id,

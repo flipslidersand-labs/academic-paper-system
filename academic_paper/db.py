@@ -459,9 +459,13 @@ def search_fts(
 
     The query is escaped via :func:`escape_fts5_query` before being passed to
     ``MATCH`` so arbitrary user input is treated as literal terms.
+
+    Only chunks of ``indexed`` papers are returned: a failed / pending paper can
+    still own chunks (partial ingest) and must not surface, matching the vector
+    side which drops its Qdrant points (#926).
     """
     match_query = escape_fts5_query(query)
-    conditions: list[str] = ["chunks_fts MATCH ?"]
+    conditions: list[str] = ["chunks_fts MATCH ?", "p.status = 'indexed'"]
     params: list = [match_query]
     if paper_id is not None:
         conditions.append("c.paper_id = ?")
@@ -473,6 +477,7 @@ def search_fts(
         SELECT c.id as chunk_id, c.paper_id, c.chunk_index, c.page_start, c.text, bm25(chunks_fts) as rank
         FROM chunks_fts
         JOIN chunks c ON chunks_fts.rowid = c.id
+        JOIN papers p ON p.id = c.paper_id
         WHERE {" AND ".join(conditions)}
         ORDER BY rank
         LIMIT ?
