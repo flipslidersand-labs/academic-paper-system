@@ -514,6 +514,24 @@ async def test_job_store_init_loads_existing_jobs(temp_db):
 
 
 @pytest.mark.anyio
+async def test_job_store_init_survives_corrupt_job_row(temp_db):
+    """#931: a jobs row with broken errors/result JSON must not stop startup."""
+    conn = get_connection(temp_db)
+    upsert_job(conn, Job(id="job-ok", status="done", errors=["x"]))
+    upsert_job(conn, Job(id="job-bad", status="done"))
+    conn.execute("UPDATE jobs SET errors = '{broken', result = '[broken' WHERE id = 'job-bad'")
+    conn.commit()
+    conn.close()
+
+    store = JobStore()
+    await store.init(temp_db)
+
+    assert store.get("job-ok").errors == ["x"]
+    bad = store.get("job-bad")
+    assert bad is not None and bad.errors == [] and bad.result is None
+
+
+@pytest.mark.anyio
 async def test_running_job_converted_to_failed_on_init(temp_db):
     """Jobs with status='running' are converted to 'failed' when JobStore reloads."""
     import time as time_mod
