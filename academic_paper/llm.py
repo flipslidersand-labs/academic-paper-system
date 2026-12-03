@@ -8,8 +8,13 @@ from academic_paper.config import get_settings
 from academic_paper.http_client import client_or_temporary
 from academic_paper.retry import async_with_retry
 
-_GEMINI_RETRYABLE = (genai_errors.ServerError, httpx.NetworkError, httpx.TimeoutException)
-_OLLAMA_RETRYABLE = (httpx.NetworkError, httpx.TimeoutException)
+_GEMINI_RETRYABLE = (
+    genai_errors.ServerError,
+    httpx.NetworkError,
+    httpx.TimeoutException,
+    httpx.RemoteProtocolError,
+)
+_OLLAMA_RETRYABLE = (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError)
 
 GEMINI_MODEL = "gemini-2.0-flash"  # default for settings.gemini_model
 
