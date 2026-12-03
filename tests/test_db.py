@@ -19,6 +19,7 @@ from academic_paper.db import (
     save_paper,
     save_summary,
     search_fts,
+    update_paper_status,
     upsert_job,
 )
 from academic_paper.jobs import Job
@@ -165,6 +166,7 @@ def test_search_fts(temp_db):
         file_hash="abc123",
         title="Machine Learning Paper",
     )
+    update_paper_status(conn, paper_id, "indexed")
 
     # Create chunks with searchable content
     chunks = [
