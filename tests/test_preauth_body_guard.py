@@ -197,3 +197,86 @@ def test_no_content_length_is_left_to_the_streaming_check(keys, small_limit):
 def test_malformed_content_length_is_ignored_by_the_guard(keys, small_limit, value):
     r = _post("/papers/ingest", "ing", _Counting(_make_app()), content_length=value)
     assert r.status_code == 200
+
+
+# --- GUARDED stays in step with the routes (#963) --------------------------------------------------------
+
+
+def _required_scopes(dependant) -> set[Scope]:
+    """Scopes asked for by ``require_scope`` anywhere in the route's dependency tree."""
+    found: set[Scope] = set(getattr(dependant.call, "required_scopes", ()))
+    for sub in dependant.dependencies:
+        found |= _required_scopes(sub)
+    return found
+
+
+def _api_routes(app: FastAPI) -> list:
+    """Every API route with its full path, including routes added through ``include_router``.
+
+    Newer FastAPI keeps included routers lazy (``app.routes`` holds a placeholder), so go through
+    ``iter_route_contexts`` when it exists; the context exposes the effective path, methods and dependant.
+    """
+    from fastapi.routing import APIRoute
+
+    try:
+        from fastapi.routing import iter_route_contexts
+    except ImportError:  # older FastAPI: include_router copies the routes into app.routes
+        candidates = list(app.routes)
+    else:
+        candidates = list(iter_route_contexts(app.routes))
+    return [c for c in candidates if isinstance(getattr(c, "original_route", c), APIRoute)]
+
+
+def _unguarded(app: FastAPI) -> list[str]:
+    """Routes that take a request body or require the ingest scope but are missing from GUARDED."""
+    missing = []
+    for route in _api_routes(app):
+        takes_body = route.body_field is not None
+        if not takes_body and Scope.INGEST not in _required_scopes(route.dependant):
+            continue
+        for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
+            required = PreAuthBodyGuard.GUARDED.get((method, route.path))
+            if required is None or not _required_scopes(route.dependant) <= required:
+                missing.append(f"{method} {route.path}")
+    return missing
+
+
+def test_every_body_route_with_ingest_scope_is_guarded():
+    """A body-carrying (multipart/JSON) route or an ingest-scope route must be listed in GUARDED, else the body
+    is read before authentication."""
+    from academic_paper.server import app
+
+    assert _unguarded(app) == []
+
+
+def test_every_guarded_entry_is_a_real_route():
+    """A renamed route leaves a stale GUARDED entry that silently stops protecting anything."""
+    from academic_paper.server import app
+
+    routes = {(m, r.path) for r in _api_routes(app) for m in r.methods}
+    assert set(PreAuthBodyGuard.GUARDED) <= routes
+
+
+def test_unlisted_body_route_is_detected():
+    """The check itself fails when a body route is added without a GUARDED entry."""
+    app = _make_app()
+
+    @app.post("/papers/new-upload")
+    async def new_upload(file: UploadFile = File(...)):
+        return {"ok": True}
+
+    @app.post("/papers/new-ingest", dependencies=[Depends(require_scope(Scope.INGEST))])
+    async def new_ingest():
+        return {"ok": True}
+
+    assert _unguarded(app) == ["POST /papers/new-upload", "POST /papers/new-ingest"]
+
+
+def test_renamed_ingest_route_is_detected():
+    app = FastAPI()
+
+    @app.post("/papers/ingest-v2", dependencies=[Depends(require_scope(Scope.INGEST))])
+    async def ingest(file: UploadFile = File(...)):
+        return {"ok": True}
+
+    assert _unguarded(app) == ["POST /papers/ingest-v2"]
