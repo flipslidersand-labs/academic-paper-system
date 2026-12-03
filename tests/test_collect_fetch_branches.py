@@ -326,6 +326,24 @@ def test_s2_paginates_by_offset_and_uses_short_sleep_with_api_key(sleeps):
 
 
 @respx.mock
+def test_s2_fetch_skips_open_access_pdf_without_url(sleeps):
+    """openAccessPdf with url None / "" / missing must be excluded and not use up max_results (#938)."""
+    no_url = [
+        {"paperId": "u1", "title": "x", "openAccessPdf": {"url": None}},
+        {"paperId": "u2", "title": "x", "openAccessPdf": {"url": ""}},
+        {"paperId": "u3", "title": "x", "openAccessPdf": {}},
+    ]
+    respx.get(semantic_scholar_collect.S2_API).mock(
+        return_value=_s2_page([*no_url, _s2_paper(1), _s2_paper(2)], total=5)
+    )
+
+    papers, err = semantic_scholar_collect.fetch_papers("rag", max_results=2)
+
+    assert err is None
+    assert [p["paperId"] for p in papers] == ["p1", "p2"]
+
+
+@respx.mock
 def test_s2_stops_when_offset_reaches_total(sleeps):
     route = respx.get(semantic_scholar_collect.S2_API).mock(return_value=_s2_page([_s2_paper(1)], total=1))
 
