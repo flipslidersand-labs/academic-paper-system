@@ -1818,6 +1818,35 @@ def test_ingest_key_scope_per_route(client, method, path, scope):
 
 
 @pytest.mark.parametrize(("method", "path", "scope"), _SCOPED_ROUTES)
+def test_read_key_scope_per_route(client, method, path, scope):
+    """READ_API_KEY passes read routes only; ingest/admin routes answer 403 (never 401: the key is valid)."""
+    with (
+        patch.object(get_settings(), "api_key", "full-key"),
+        patch.object(get_settings(), "api_keys", ""),
+        patch.object(get_settings(), "ingest_api_key", ""),
+        patch.object(get_settings(), "read_api_key", "read-key"),
+    ):
+        r = getattr(client, method)(path, headers={"X-API-Key": "read-key"})
+        if scope == "read":
+            assert r.status_code not in (401, 403)
+        else:
+            assert r.status_code == 403
+
+
+def test_read_key_alone_enables_auth(client):
+    """Only READ_API_KEY set: auth is on (no key -> 401), the read key reads, and nothing can write."""
+    with (
+        patch.object(get_settings(), "api_key", ""),
+        patch.object(get_settings(), "api_keys", ""),
+        patch.object(get_settings(), "ingest_api_key", ""),
+        patch.object(get_settings(), "read_api_key", "read-key"),
+    ):
+        assert client.get("/stats").status_code == 401
+        assert client.get("/stats", headers={"X-API-Key": "read-key"}).status_code not in (401, 403)
+        assert client.post("/papers/score-all", headers={"X-API-Key": "read-key"}).status_code == 403
+
+
+@pytest.mark.parametrize(("method", "path", "scope"), _SCOPED_ROUTES)
 def test_full_key_and_bad_key_per_route(client, method, path, scope):
     with (
         patch.object(get_settings(), "api_key", "full-key"),

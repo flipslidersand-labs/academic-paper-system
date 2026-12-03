@@ -16,10 +16,11 @@
 | --- | --- |
 | `API_KEY`、`API_KEYS`(カンマ区切り、ローテーション用) | `ingest` + `read` + `admin` |
 | `INGEST_API_KEY` | `ingest` のみ |
+| `READ_API_KEY` | `read` のみ(`GET /search`・`/papers`・`/papers/{id}`・`/papers/{id}/summary`・`/summaries`・`/stats`・`/jobs`・`/jobs/{id}`)。要約生成・スコア計算・`/metrics`(`admin`)と取り込み(`ingest`)は 403 |
 
 - キーが無い・一致しない: **401** `{"detail": "Invalid or missing API key"}`
 - キーは有効だがスコープが足りない: **403** `{"detail": "Insufficient scope"}`
-- `API_KEY`・`API_KEYS`・`INGEST_API_KEY` がすべて空で `AUTH_DISABLED=true` でもない場合、サーバーは起動を拒否します(fail-closed、`RuntimeError`)。キー無しで起動するには `AUTH_DISABLED=true` を明示します。この場合、認証は全エンドポイントで素通りになります。`AUTH_DISABLED` が許可するのは「キー無しでの起動」だけで、キーを 1 つでも設定していれば認証は有効のままです。
+- `API_KEY`・`API_KEYS`・`INGEST_API_KEY`・`READ_API_KEY` がすべて空で `AUTH_DISABLED=true` でもない場合、サーバーは起動を拒否します(fail-closed、`RuntimeError`)。キー無しで起動するには `AUTH_DISABLED=true` を明示します。この場合、認証は全エンドポイントで素通りになります。`AUTH_DISABLED` が許可するのは「キー無しでの起動」だけで、キーを 1 つでも設定していれば認証は有効のままです。
 - `/health` と `/ui` は認証不要です。
 - `POST /papers/ingest` は、リクエストボディ(アップロード)を読む**前**にヘッダーだけで認証します(`PreAuthBodyGuard`、#899・#900)。キーが無い・不正なら 401、スコープ(`ingest`)が足りなければ 403 を、ボディを読まずに返します。未認証のクライアントが巨大なアップロードをサーバーに読み込ませ、ディスクに溜めさせることを防ぐためです。ルート側の `require_scope` も二重の確認として残っており、応答の内容は同じです。他のエンドポイントは本文を持たないため対象外です。`root_path`(`--root-path`)配下でも判定します。
 
@@ -262,4 +263,4 @@ PDF をアップロードしてインデックス化します。
 
 ## `GET /metrics`
 
-`prometheus-fastapi-instrumentator` が公開する Prometheus 形式のメトリクスです。`admin` スコープが必要で、フルキー(`API_KEY` / `API_KEYS`)は 200、`INGEST_API_KEY` は 403 でした(実測)。
+`prometheus-fastapi-instrumentator` が公開する Prometheus 形式のメトリクスです。`admin` スコープが必要で、フルキー(`API_KEY` / `API_KEYS`)は 200、`INGEST_API_KEY` と `READ_API_KEY` は 403 です(テストで確認)。

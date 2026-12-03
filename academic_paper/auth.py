@@ -1,7 +1,7 @@
 """API-key authentication with scope checks (#602, parent #355).
 
 api_key / api_keys hold every scope; ingest_api_key holds only the ingest scope
-(#626). Endpoints do not yet request scopes, so existing behavior is unchanged.
+(#626); read_api_key holds only the read scope (GET search/list/summary endpoints).
 """
 
 import hmac
@@ -24,22 +24,29 @@ ALL_SCOPES: frozenset[Scope] = frozenset(Scope)
 
 
 def resolve_scopes(
-    provided: str | None, configured: list[str], ingest_keys: list[str] | tuple[str, ...] = ()
+    provided: str | None,
+    configured: list[str],
+    ingest_keys: list[str] | tuple[str, ...] = (),
+    read_keys: list[str] | tuple[str, ...] = (),
 ) -> frozenset[Scope] | None:
     """Return the scopes granted to ``provided``, or None if it matches no configured key.
 
     Compares as UTF-8 bytes so a non-ASCII header fails the comparison instead of
     raising TypeError in hmac.compare_digest (#425), and checks every candidate
     without short-circuiting (#601). ``configured`` keys get every scope;
-    ``ingest_keys`` get only the ingest scope (#626).
+    ``ingest_keys`` get only the ingest scope (#626); ``read_keys`` get only the read scope.
+    A key listed in more than one place gets the widest scope set.
     """
     value = (provided or "").encode("utf-8")
     full = [hmac.compare_digest(value, key.encode("utf-8")) for key in configured]
     ingest = [hmac.compare_digest(value, key.encode("utf-8")) for key in ingest_keys]
+    read = [hmac.compare_digest(value, key.encode("utf-8")) for key in read_keys]
     if any(full):
         return ALL_SCOPES
     if any(ingest):
         return frozenset({Scope.INGEST})
+    if any(read):
+        return frozenset({Scope.READ})
     return None
 
 
@@ -53,7 +60,8 @@ def auth_failure(provided: str | None, required: frozenset[Scope]) -> tuple[int,
     if not settings.auth_enabled:
         return None
     ingest_keys = [settings.ingest_api_key] if settings.ingest_api_key else []
-    granted = resolve_scopes(provided, settings.accepted_api_keys, ingest_keys)
+    read_keys = [settings.read_api_key] if settings.read_api_key else []
+    granted = resolve_scopes(provided, settings.accepted_api_keys, ingest_keys, read_keys)
     if granted is None:
         return 401, "Invalid or missing API key"
     if not required <= granted:

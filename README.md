@@ -52,7 +52,7 @@ Every endpoint except `GET /health` and the static UI at `/ui` requires the `X-A
 | `GET` | `/search` | yes | Search (`mode=hybrid\|vector\|keyword\|nugget`) |
 | `GET` | `/health` | no | Qdrant / embedding-svc reachability (**503** when degraded) |
 | `GET` | `/stats` | yes | Counts: `papers`, `chunks`, `qdrant_points` |
-| `GET` | `/metrics` | yes (**admin** scope) | Prometheus metrics (`prometheus-fastapi-instrumentator`). Requires a full-scope key (`API_KEY`/`API_KEYS`); `INGEST_API_KEY` gets 403 |
+| `GET` | `/metrics` | yes (**admin** scope) | Prometheus metrics (`prometheus-fastapi-instrumentator`). Requires a full-scope key (`API_KEY`/`API_KEYS`); `INGEST_API_KEY` and `READ_API_KEY` get 403 |
 | `GET` | `/ui/` | no | Static frontend (`frontend/`, mounted only when that directory exists). Serves HTML/JS without a key; the page asks for the API key and sends it as `X-API-Key` on its API calls |
 
 ### Ingestion (async)
@@ -152,7 +152,7 @@ pip install -e ".[dev]"
 uvicorn academic_paper.server:app --reload --port 8020
 ```
 
-Key env vars: `API_KEY` / `API_KEYS` (full-scope keys), `INGEST_API_KEY` (ingest-only key; rotate by swapping it after updating the collector's `PAPER_API_KEY`), `EMBEDDING_SVC_URL`, `QDRANT_URL`, `GOOGLE_API_KEY`, `OLLAMA_URL`, `SUMMARIZE_TOTAL_TIMEOUT`, `LOG_FORMAT`  
+Key env vars: `API_KEY` / `API_KEYS` (full-scope keys), `INGEST_API_KEY` (ingest-only key; rotate by swapping it after updating the collector's `PAPER_API_KEY`), `READ_API_KEY` (read-only key for search/list/summary GETs, for clients such as the MCP server), `EMBEDDING_SVC_URL`, `QDRANT_URL`, `GOOGLE_API_KEY`, `OLLAMA_URL`, `SUMMARIZE_TOTAL_TIMEOUT`, `LOG_FORMAT`  
 See `.env.example` for the full list.
 
 ### Docker Compose

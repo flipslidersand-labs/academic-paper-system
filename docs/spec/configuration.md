@@ -9,8 +9,8 @@
 | 条件 | 内容 |
 | --- | --- |
 | プレースホルダーの URL | `EMBEDDING_SVC_URL` / `QDRANT_URL` に `<` を含む値。既定値は `http://<internal-host>:…` なので、**この 2 つは必ず設定が要る** |
-| プレースホルダーの秘密値 | `API_KEY` / `API_KEYS`(各要素) / `INGEST_API_KEY` / `EMBEDDING_API_KEY` / `QDRANT_API_KEY` / `GOOGLE_API_KEY` が、値全体で `<…>` の形 |
-| 認証キーが無い | `API_KEY`・`API_KEYS`・`INGEST_API_KEY` がすべて空で、`AUTH_DISABLED=true` でもない(fail-closed。#646) |
+| プレースホルダーの秘密値 | `API_KEY` / `API_KEYS`(各要素) / `INGEST_API_KEY` / `READ_API_KEY` / `EMBEDDING_API_KEY` / `QDRANT_API_KEY` / `GOOGLE_API_KEY` が、値全体で `<…>` の形 |
+| 認証キーが無い | `API_KEY`・`API_KEYS`・`INGEST_API_KEY`・`READ_API_KEY` がすべて空で、`AUTH_DISABLED=true` でもない(fail-closed。#646) |
 | チャンク設定 | `CHUNK_OVERLAP` ≥ `CHUNK_SIZE` |
 | LLM のタイムアウト | `LLM_GENERATE_TIMEOUT` < `OLLAMA_TIMEOUT` × 3 + 3 |
 | 要約全体のタイムアウト | `SUMMARIZE_TOTAL_TIMEOUT` < `EMBEDDING_TIMEOUT` + `QDRANT_TIMEOUT` + `LLM_GENERATE_TIMEOUT` + 10 |
@@ -70,6 +70,7 @@ ERROR:    Application startup failed. Exiting.
 | `API_KEY` | 空 | 全スコープ(`ingest` / `read` / `admin`)の `X-API-Key` |
 | `API_KEYS` | 空 | 追加の全スコープキー(カンマ区切り。鍵のローテーション用。空要素は無視) |
 | `INGEST_API_KEY` | 空 | `ingest` スコープだけのキー。単独で設定しても認証は有効になる |
+| `READ_API_KEY` | 空 | `read` スコープだけのキー(検索・一覧・要約の取得など GET 系のみ)。MCP やスクリプトなど、読むだけのクライアントに渡す。単独で設定しても認証は有効になる |
 | `AUTH_DISABLED` | `false` | `true` で、認証キーが無い状態での起動を許可する。キーを 1 つでも設定していれば認証は有効のまま(`auth_enabled`、`config.py`) |
 
 詳細は [API 仕様](api.md) の「認証とスコープ」を参照してください。
