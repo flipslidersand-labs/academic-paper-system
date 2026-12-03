@@ -28,7 +28,12 @@ permissions:
 
 env:
   PIP_AUDIT_VERSION: "2.10.1"
-  TRIVY_IMAGE: aquasec/trivy:0.75.0
+  # Pinned by digest (#966): a tag can be re-pointed, and this image gets the runner's docker
+  # socket. Keep the tag for readers. To update: pick the new tag, then run
+  # `docker buildx imagetools inspect aquasec/trivy:<tag>` and copy the top-level "Digest:"
+  # (the multi-arch index, not a per-platform one) into both tag and digest here.
+  # Dependabot does not read env values in workflows, so this is a manual bump.
+  TRIVY_IMAGE: aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa
 
 jobs:
   pip-audit:
