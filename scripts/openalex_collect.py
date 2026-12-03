@@ -129,12 +129,12 @@ def fetch_papers(
         try:
             resp = httpx.get(OPENALEX_API, params=params, timeout=timeout)
             resp.raise_for_status()
+            data = resp.json()  # a proxy/CDN may return HTML with status 200 -> ValueError (#944)
         except Exception as exc:
             fetch_error = str(exc) or type(exc).__name__
             print(f"[openalex] ERROR fetching page: {fetch_error}", file=sys.stderr)
             break
 
-        data = resp.json()
         results = data.get("results") or []
         if not results:
             break
