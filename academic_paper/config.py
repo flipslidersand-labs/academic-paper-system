@@ -1,9 +1,12 @@
+import math
 import re
 from functools import lru_cache
 from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from academic_paper import retry
 
 # Matches a whole-value placeholder like "<your-api-key>" or "<placeholder>" (#331):
 # anchored to the full string so a legitimate secret that merely happens to contain
@@ -70,9 +73,9 @@ class Settings(BaseSettings):
         gt=0,
         description=(
             "Per-attempt Ollama HTTP timeout in seconds. OllamaClient.generate() retries up "
-            "to 3x (#311), so llm_generate_timeout must cover ollama_timeout*3+backoff, not "
-            "just a single attempt — raising this value requires raising llm_generate_timeout "
-            "(and summarize_total_timeout) to match"
+            "to retry.LLM_ATTEMPTS times (#311), so llm_generate_timeout must cover "
+            "ollama_timeout * retry.LLM_ATTEMPTS + backoff, not just a single attempt — raising "
+            "this value requires raising llm_generate_timeout (and summarize_total_timeout) to match"
         ),
     )
     otel_endpoint: str = Field(default="", description="OpenTelemetry endpoint")
@@ -121,9 +124,10 @@ class Settings(BaseSettings):
         gt=0,
         description=(
             "Ceiling in seconds for RAGSummarizer's llm.generate() call (#237). "
-            "OllamaClient.generate() retries up to 3x on transient errors (#311), each "
-            "attempt bounded by ollama_timeout, so the worst case is "
-            "ollama_timeout * 3 + backoff(1s + 2s). Unset = derived as ollama_timeout*3+3 "
+            "OllamaClient.generate() retries up to retry.LLM_ATTEMPTS times on transient errors "
+            "(#311), each attempt bounded by ollama_timeout, so the worst case is "
+            "ollama_timeout * retry.LLM_ATTEMPTS + retry.total_backoff(retry.LLM_ATTEMPTS, "
+            "retry.LLM_BASE_DELAY). Unset = derived as that floor "
             "(903 with defaults). An explicit value below that is rejected, since a tighter "
             "value silently defeats the retry by cancelling after the first attempt's timeout (#651)."
         ),
@@ -160,12 +164,15 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def derive_timeouts(self) -> "Settings":
         """Fill unset llm_generate_timeout / summarize_total_timeout; reject explicit values below the floor (#651)."""
-        llm_floor = self.ollama_timeout * 3 + 3
+        attempts = retry.LLM_ATTEMPTS
+        backoff = retry.total_backoff(attempts, retry.LLM_BASE_DELAY)
+        llm_floor = math.ceil(self.ollama_timeout * attempts + backoff)
         if self.llm_generate_timeout is None:
             self.llm_generate_timeout = llm_floor
         elif self.llm_generate_timeout < llm_floor:
             raise ValueError(
-                f"llm_generate_timeout ({self.llm_generate_timeout}) must be >= ollama_timeout*3+3 ({llm_floor}); "
+                f"llm_generate_timeout ({self.llm_generate_timeout}) must be >= "
+                f"ollama_timeout*{attempts}+{backoff:g} ({llm_floor}); "
                 "otherwise the Ollama retries are cancelled early. Raise LLM_GENERATE_TIMEOUT or unset it."
             )
         total_floor = self.embedding_timeout + self.qdrant_timeout + self.llm_generate_timeout + 10
