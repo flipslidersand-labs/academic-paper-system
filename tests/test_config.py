@@ -197,6 +197,27 @@ def test_timeouts_derived_follow_ollama_timeout():
     assert s.summarize_total_timeout == 10 + 5 + 303 + 10
 
 
+def test_llm_floor_follows_retry_constants(monkeypatch):
+    """The derived floor is ollama_timeout * attempts + total backoff, from the shared constants (#960)."""
+    from academic_paper import retry
+
+    monkeypatch.setattr(retry, "LLM_ATTEMPTS", 4)
+    monkeypatch.setattr(retry, "LLM_BASE_DELAY", 2.0)
+    # waits between 4 attempts: 2 + 4 + 8 = 14
+    s = Settings(**_OK, ollama_timeout=100)
+    assert s.llm_generate_timeout == 100 * 4 + 14
+    with pytest.raises(ValidationError, match="llm_generate_timeout"):
+        Settings(**_OK, ollama_timeout=100, llm_generate_timeout=413)
+    assert Settings(**_OK, ollama_timeout=100, llm_generate_timeout=414).llm_generate_timeout == 414
+
+
+def test_llm_floor_default_value_unchanged():
+    from academic_paper import retry
+
+    assert (retry.LLM_ATTEMPTS, retry.LLM_BASE_DELAY) == (3, 1.0)
+    assert Settings(**_OK, ollama_timeout=300).llm_generate_timeout == 300 * 3 + 3
+
+
 def test_llm_generate_timeout_below_floor_rejected():
     with pytest.raises(ValidationError, match="llm_generate_timeout"):
         Settings(**_OK, ollama_timeout=300, llm_generate_timeout=902)

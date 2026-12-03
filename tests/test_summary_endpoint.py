@@ -316,7 +316,7 @@ def test_summary_timeout_returns_504(client, temp_db):
 
 
 def test_summary_response_helper_keys_order_and_defaults():
-    from academic_paper.server import _summary_response
+    from academic_paper.services.summary_service import _summary_response
 
     full = {"objective": "o", "method": "m", "results": "r", "limitations": "l", "keywords": ["k"]}
     for cached in (True, False):

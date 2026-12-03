@@ -111,6 +111,11 @@ async def ingest_paper(
                 chunks = await ingest_service.ingest_pipeline(
                     tmp_path, paper_id, file_hash, file_name, embedder=embedder, vector_store=vector_store
                 )
+            except ingest_service.CancelledAfterIndexed:
+                # The DB write already committed: the paper is 'indexed' with its Qdrant points. Compensating
+                # would leave chunks/FTS without vectors under a failed paper (#925). Just propagate the cancel.
+                logger.warning("Synchronous ingest cancelled after indexed; keeping paper_id=%s", paper_id)
+                raise
             except asyncio.CancelledError:
                 # Client disconnect / timeout: CancelledError is a BaseException, so without this the paper
                 # stays 'pending' and re-uploads 409 until restart (#852). Compensate shielded, then re-raise.
@@ -150,6 +155,20 @@ async def ingest_paper(
                     job_store=job_store,
                 )
             )
+        except asyncio.CancelledError:
+            # Cancelled (shutdown / timeout) before a background task owns the paper: CancelledError is a
+            # BaseException, so `except Exception` below would skip it and leave a pending orphan (#930).
+            # (A cancel during `await to_thread(register_paper)` above is not covered: the thread still commits
+            # the row and the caller never gets paper_id; _cleanup_orphaned_ingests fixes it on restart.)
+            logger.warning("Async ingest cancelled before task creation for paper_id=%s", paper_id)
+            try:
+                await _shielded_compensate(vector_store, paper_id)
+            except asyncio.CancelledError:
+                logger.warning("Second cancel during compensation; continuing in background paper_id=%s", paper_id)
+                raise
+            except Exception:
+                logger.error("Cancel compensation failed for paper_id=%s", paper_id, exc_info=True)
+            raise  # re-raise the original CancelledError, not the compensation failure
         except Exception:
             # No background task owns the paper: don't leave a pending orphan that 409s re-uploads (#719).
             await ingest_service.mark_paper_failed(paper_id)

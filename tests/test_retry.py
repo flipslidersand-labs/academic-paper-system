@@ -4,11 +4,33 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from academic_paper.retry import async_with_retry, with_retry
+from academic_paper.retry import async_with_retry, total_backoff, with_retry
 
 
 class _TransientError(Exception):
     pass
+
+
+# ---------------------------------------------------------------------------
+# total_backoff (#960)
+# ---------------------------------------------------------------------------
+
+
+def test_total_backoff_matches_with_retry_delays():
+    # waits between attempts are base, base*2, ... (one fewer than attempts)
+    assert total_backoff(3, 1.0) == 3.0
+    assert total_backoff(4, 2.0) == 14.0
+    assert total_backoff(1, 1.0) == 0.0
+
+
+@pytest.mark.anyio
+async def test_total_backoff_equals_actual_sleep_total(monkeypatch):
+    sleep = AsyncMock()
+    monkeypatch.setattr("academic_paper.retry.asyncio.sleep", sleep)
+    fn = AsyncMock(side_effect=_TransientError("x"))
+    with pytest.raises(_TransientError):
+        await async_with_retry(fn, attempts=4, base_delay=0.5, exceptions=(_TransientError,))
+    assert sum(c.args[0] for c in sleep.call_args_list) == total_backoff(4, 0.5)
 
 
 # ---------------------------------------------------------------------------

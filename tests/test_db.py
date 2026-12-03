@@ -19,6 +19,7 @@ from academic_paper.db import (
     save_paper,
     save_summary,
     search_fts,
+    update_paper_status,
     upsert_job,
 )
 from academic_paper.jobs import Job
@@ -165,6 +166,7 @@ def test_search_fts(temp_db):
         file_hash="abc123",
         title="Machine Learning Paper",
     )
+    update_paper_status(conn, paper_id, "indexed")
 
     # Create chunks with searchable content
     chunks = [
@@ -416,6 +418,80 @@ def test_save_summary_roundtrip_get_and_list(temp_db):
     got = get_summary(conn, paper_id)
     assert got["model"] == "mdl2" and got["objective"] == "new" and got["method"] == ""
     assert got["keywords"] is not None
+    conn.close()
+
+
+def _corrupt(conn, table, column, key_col, key, junk="{not-json-SECRET"):
+    conn.execute(f"UPDATE {table} SET {column} = ? WHERE {key_col} = ?", (junk, key))  # noqa: S608
+    conn.commit()
+
+
+def test_list_papers_survives_corrupt_authors_json(temp_db, caplog):
+    """#931: one row with broken authors JSON must not fail the whole listing."""
+    from academic_paper.db import get_all_papers_for_scoring, get_paper
+
+    conn = get_connection(temp_db)
+    good = save_paper(conn, "a.pdf", "ha", authors=["Alice"], categories=["cs.AI"])
+    bad = save_paper(conn, "b.pdf", "hb", authors=["Bob"], categories=["cs.LG"])
+    _corrupt(conn, "papers", "authors", "id", bad)
+    _corrupt(conn, "papers", "categories", "id", bad)
+
+    with caplog.at_level("WARNING", logger="academic_paper.db"):
+        total, papers = list_papers_filtered(conn)
+        by_id = {p["id"]: p for p in papers}
+        assert total == 2
+        assert by_id[good]["authors"] == ["Alice"] and by_id[good]["categories"] == ["cs.AI"]
+        assert by_id[bad]["authors"] is None and by_id[bad]["categories"] is None
+
+        assert get_paper(conn, bad)["authors"] is None
+        scoring = {p["id"]: p for p in get_all_papers_for_scoring(conn)}
+        assert scoring[good]["categories"] == ["cs.AI"] and scoring[bad]["categories"] is None
+
+    # the log names the column and row id but never the corrupt value
+    assert "authors" in caplog.text and str(bad) in caplog.text
+    assert "SECRET" not in caplog.text
+    conn.close()
+
+
+def test_summaries_survive_corrupt_json_columns(temp_db):
+    from academic_paper.db import get_summary, list_summaries, save_summary
+
+    conn = get_connection(temp_db)
+    good = save_paper(conn, "a.pdf", "ha", authors=["Alice"])
+    bad = save_paper(conn, "b.pdf", "hb", authors=["Bob"])
+    for pid in (good, bad):
+        save_summary(conn, pid, "m", {"objective": "o", "keywords": ["k"]})
+    _corrupt(conn, "summaries", "keywords", "paper_id", bad)
+    _corrupt(conn, "summaries", "raw_json", "paper_id", bad)
+    _corrupt(conn, "papers", "authors", "id", bad)
+
+    got = get_summary(conn, bad)
+    assert got["keywords"] == [] and got["raw_json"] is None and got["objective"] == "o"
+    assert get_summary(conn, good)["keywords"] == ["k"]
+
+    total, items = list_summaries(conn)
+    by_id = {i["paper_id"]: i for i in items}
+    assert total == 2
+    assert by_id[good]["keywords"] == ["k"] and by_id[good]["authors"] == ["Alice"]
+    assert by_id[bad]["keywords"] == [] and by_id[bad]["authors"] is None
+    conn.close()
+
+
+def test_load_all_jobs_survives_corrupt_json_columns(temp_db, caplog):
+    from academic_paper.db import load_all_jobs, load_job
+
+    conn = get_connection(temp_db)
+    upsert_job(conn, Job(id="good", status="done", errors=["e1"], result={"k": 1}))
+    upsert_job(conn, Job(id="bad", status="done", errors=["e"], result={"k": 1}))
+    _corrupt(conn, "jobs", "errors", "id", "bad")
+    _corrupt(conn, "jobs", "result", "id", "bad")
+
+    with caplog.at_level("WARNING", logger="academic_paper.db"):
+        rows = {r["id"]: r for r in load_all_jobs(conn)}
+        assert load_job(conn, "bad")["errors"] == []
+    assert rows["good"]["errors"] == ["e1"] and rows["good"]["result"] == {"k": 1}
+    assert rows["bad"]["errors"] == [] and rows["bad"]["result"] is None
+    assert "SECRET" not in caplog.text
     conn.close()
 
 

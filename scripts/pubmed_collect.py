@@ -311,7 +311,7 @@ def main() -> None:
             time.sleep(0.34)  # respect PMC rate limit (3 req/sec default)
             return ingest_paper(client, paper, args.api_url, poll_timeout=args.poll_timeout)
 
-        run_collect("PubMed", papers, _ingest, args.summary_file, fetch_error=fetch_error)
+        run_collect("PubMed", papers, _ingest, args.summary_file, fetch_error=fetch_error, label_keys=("pmc_id",))
 
 
 if __name__ == "__main__":
