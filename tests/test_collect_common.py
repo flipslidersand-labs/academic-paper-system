@@ -176,6 +176,39 @@ def test_download_pdf_rejects_body_without_pdf_magic_number():
             pass
 
 
+def test_download_pdf_rejects_empty_body(tmp_path, monkeypatch):
+    """A 200 response with Content-Type application/pdf and a 0-byte body yields no
+    chunk from iter_bytes, so the %PDF- check inside the loop never ran. It must be
+    rejected with a clear message and leave no temp file behind (#936)."""
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+
+    class _EmptyBodyResp:
+        headers = {"content-type": "application/pdf"}
+
+        def raise_for_status(self):
+            pass
+
+        def iter_bytes(self, chunk_size=65536):
+            return iter(())
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+    class _FakeClient:
+        trust_env = False
+
+        def stream(self, method, url, **kwargs):
+            return _EmptyBodyResp()
+
+    with pytest.raises(ValueError, match="empty body"):
+        with download_pdf(_FakeClient(), "http://example.com/paper.pdf") as _:
+            pytest.fail("download_pdf must not yield a path for an empty body")
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_download_pdf_raises_when_size_exceeds_limit():
     """Streaming aborts as soon as cumulative bytes exceed max_mb, without buffering the rest."""
 

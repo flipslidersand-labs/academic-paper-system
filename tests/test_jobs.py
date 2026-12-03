@@ -565,6 +565,43 @@ async def test_reconciled_job_gets_finished_at_and_is_evictable(temp_db, status)
 
 
 @pytest.mark.anyio
+async def test_reconcile_keeps_existing_finished_at(temp_db):
+    """A running row that already has finished_at (cancelled summarize-all) keeps its real end time."""
+    conn = get_connection(temp_db)
+    upsert_job(conn, Job(id="job-cancelled", status="running", started_at=100.0, finished_at=150.0))
+    conn.close()
+
+    store = JobStore()
+    await store.init(temp_db)
+
+    job = store.get("job-cancelled")
+    assert job.status == "failed"
+    assert job.finished_at == 150.0
+    assert any("restarted" in e for e in job.errors)
+
+    conn = get_connection(temp_db)
+    rows = load_all_jobs(conn)
+    conn.close()
+    assert (rows[0]["status"], rows[0]["finished_at"]) == ("failed", 150.0)
+
+
+@pytest.mark.anyio
+async def test_reconcile_sets_finished_at_when_missing(temp_db):
+    """A running row without finished_at still gets one at reconcile time (unchanged behaviour)."""
+    conn = get_connection(temp_db)
+    upsert_job(conn, Job(id="job-crash", status="running", started_at=100.0))
+    conn.close()
+
+    store = JobStore()
+    await store.init(temp_db)
+
+    job = store.get("job-crash")
+    assert job.status == "failed"
+    assert job.finished_at is not None
+    assert job.finished_at > 150.0
+
+
+@pytest.mark.anyio
 async def test_reconcile_keeps_finished_at_of_completed_jobs(temp_db):
     """Already-finished jobs are left untouched by the startup reconcile."""
     conn = get_connection(temp_db)

@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from academic_paper.db import get_connection, save_chunks, save_paper
+from academic_paper.db import get_connection, save_chunks, save_paper, update_paper_status
 from academic_paper.services.search_service import _fetch_chunk_meta, run_search
 
 
@@ -55,6 +55,7 @@ async def test_run_search_keyword_mode_returns_fts_results_without_touching_embe
     conn = get_connection(temp_db)
     try:
         paper_id = save_paper(conn, "p.pdf", "h1")
+        update_paper_status(conn, paper_id, "indexed")
         save_chunks(
             conn,
             paper_id,
@@ -129,6 +130,7 @@ async def test_run_search_hybrid_mode_merges_fts_and_vector(temp_db):
     conn = get_connection(temp_db)
     try:
         paper_id = save_paper(conn, "p.pdf", "h1")
+        update_paper_status(conn, paper_id, "indexed")
         save_chunks(
             conn,
             paper_id,
@@ -227,6 +229,7 @@ async def test_run_search_db_reads_run_off_the_event_loop_thread(temp_db, monkey
     conn = get_connection(temp_db)
     try:
         paper_id = save_paper(conn, "p.pdf", "h1")
+        update_paper_status(conn, paper_id, "indexed")
         save_chunks(
             conn,
             paper_id,

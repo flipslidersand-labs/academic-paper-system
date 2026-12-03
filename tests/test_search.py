@@ -514,3 +514,25 @@ def test_search_hybrid_nugget_tolerate_none_payload_and_orphan_points(client, mo
     assert [r["chunk_index"] for r in results] == [0, 1]  # FTS hit + the resolvable vector point only
     assert "q-none" in caplog.text
     assert "q-orphan" in caplog.text
+
+
+@pytest.mark.parametrize("mode", ["keyword", "hybrid"])
+def test_search_endpoint_hides_non_indexed_papers(client, temp_db, mode):
+    """Chunks left behind by a failed / pending paper must not appear in /search (#926)."""
+    from academic_paper.db import get_connection, init_db, save_chunks, save_paper, update_paper_status
+
+    init_db(temp_db)
+    conn = get_connection(temp_db)
+    ids = {}
+    for name, status in (("ok", "indexed"), ("ng", "failed"), ("wait", "pending")):
+        pid = save_paper(conn, file_name=f"{name}.pdf", file_hash=f"hash-{name}", title=name)
+        update_paper_status(conn, pid, status)
+        chunk = {"page_start": 1, "page_end": 1, "token_count": 5, "chunk_index": 0, "qdrant_id": f"q-{name}"}
+        save_chunks(conn, pid, [{**chunk, "text": "zebra crossing"}])
+        ids[name] = pid
+    conn.close()
+
+    response = client.get(f"/search?q=zebra&mode={mode}")
+
+    assert response.status_code == 200
+    assert {r["paper_id"] for r in response.json()["results"]} == {ids["ok"]}

@@ -26,6 +26,7 @@ Exit codes:
 
 import argparse
 import io
+import re
 import sys
 import threading
 import time
@@ -231,7 +232,8 @@ def verify_arxiv_id(pdf_content: bytes | str, expected_arxiv_id: str) -> bool | 
     found = find_arxiv_id_in_text(text)
     if found is None:
         return None
-    return found == expected_arxiv_id.split("v")[0]
+    # Strip only the trailing version suffix; old-style IDs like "solv-int/9901001v1" contain a "v" elsewhere.
+    return found == re.sub(r"v\d+$", "", expected_arxiv_id)
 
 
 def ingest_paper(

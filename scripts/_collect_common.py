@@ -170,7 +170,7 @@ def download_pdf(client: httpx.Client, url: str, timeout: int = 60, max_mb: int 
     "application/x-pdf" (falling back to the URL ending in ".pdf" only when
     the content-type doesn't match), when the downloaded body doesn't start
     with the "%PDF-" magic number (guards against a server that spoofs the
-    content-type header), or when the cumulative downloaded size exceeds
+    content-type header) or is empty (0 bytes), or when the cumulative downloaded size exceeds
     *max_mb* (defaults to ``get_settings().max_upload_mb``, the same limit the
     server enforces on ``/papers/ingest``), aborting the stream immediately
     to avoid exhausting disk on an oversized or unbounded response.
@@ -233,6 +233,9 @@ def download_pdf(client: httpx.Client, url: str, timeout: int = 60, max_mb: int 
                                     f"PDF exceeds max size ({max_bytes // (1024 * 1024)} MB): {current_url}"
                                 )
                             fh.write(chunk)
+                    if not checked_magic:
+                        # 0-byte body: iter_bytes yielded nothing, so the magic check above never ran (#936).
+                        raise ValueError(f"Not a PDF (empty body): {current_url}")
                     yield tmp_path
                     return
         raise ValueError(f"Too many redirects (>{_MAX_REDIRECTS}) fetching {url}")

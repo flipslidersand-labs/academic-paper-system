@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from academic_paper.db import db_connection, update_paper_status
 from academic_paper.routers import papers as papers_router
 from academic_paper.services import ingest_service
 
@@ -108,6 +109,51 @@ def test_second_cancel_during_compensation_still_fails_paper_and_deletes_qdrant(
         await asyncio.sleep(0.6)  # compensation continues in the background
 
     asyncio.run(run())
+    assert _status(temp_db, seen["paper_id"]) == "failed"
+    store.adelete_by_paper_id.assert_awaited_once_with(seen["paper_id"])
+
+
+def test_wait_ingest_cancelled_after_indexed_keeps_paper_indexed(temp_db, override_settings, monkeypatch):
+    """#925: cancel after the DB write committed must not fail the paper or delete its Qdrant points."""
+    override_settings(academic_db=temp_db)
+    store = MagicMock()
+    store.adelete_by_paper_id = AsyncMock()
+    mark_failed = AsyncMock()
+    monkeypatch.setattr(ingest_service, "mark_paper_failed", mark_failed)
+    seen = {}
+
+    async def indexed_then_cancelled(tmp_path, paper_id, *a, **kw):
+        seen["paper_id"] = paper_id
+        with db_connection(temp_db) as conn:
+            update_paper_status(conn, paper_id, "indexed")
+        raise ingest_service.CancelledAfterIndexed()
+
+    monkeypatch.setattr(ingest_service, "ingest_pipeline", indexed_then_cancelled)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(_call(store))
+
+    assert _status(temp_db, seen["paper_id"]) == "indexed"
+    mark_failed.assert_not_awaited()
+    store.adelete_by_paper_id.assert_not_awaited()
+
+
+def test_wait_ingest_plain_cancel_still_compensates(temp_db, override_settings, monkeypatch):
+    """Contrast for #925: a plain CancelledError (no committed write) is still compensated."""
+    override_settings(academic_db=temp_db)
+    store = MagicMock()
+    store.adelete_by_paper_id = AsyncMock()
+    seen = {}
+
+    async def cancelled(tmp_path, paper_id, *a, **kw):
+        seen["paper_id"] = paper_id
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(ingest_service, "ingest_pipeline", cancelled)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(_call(store))
+
     assert _status(temp_db, seen["paper_id"]) == "failed"
     store.adelete_by_paper_id.assert_awaited_once_with(seen["paper_id"])
 
