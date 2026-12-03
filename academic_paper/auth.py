@@ -73,6 +73,7 @@ def require_scope(*scopes: Scope) -> Callable[..., Awaitable[None]]:
         if failure is not None:
             raise HTTPException(status_code=failure[0], detail=failure[1])
 
+    dependency.required_scopes = required  # lets tests/test_preauth_body_guard.py compare routes with GUARDED
     return dependency
 
 
@@ -90,6 +91,8 @@ class PreAuthBodyGuard:
     byte-counting check.
     """
 
+    # Hand-written table: add a route that takes a body (or requires the ingest scope) here too.
+    # tests/test_preauth_body_guard.py::test_every_body_route_with_ingest_scope_is_guarded fails when one is missing.
     GUARDED: dict[tuple[str, str], frozenset[Scope]] = {("POST", "/papers/ingest"): frozenset({Scope.INGEST})}
     MULTIPART_MARGIN = 1024 * 1024
 
