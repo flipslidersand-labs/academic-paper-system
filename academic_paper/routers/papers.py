@@ -155,6 +155,20 @@ async def ingest_paper(
                     job_store=job_store,
                 )
             )
+        except asyncio.CancelledError:
+            # Cancelled (shutdown / timeout) before a background task owns the paper: CancelledError is a
+            # BaseException, so `except Exception` below would skip it and leave a pending orphan (#930).
+            # (A cancel during `await to_thread(register_paper)` above is not covered: the thread still commits
+            # the row and the caller never gets paper_id; _cleanup_orphaned_ingests fixes it on restart.)
+            logger.warning("Async ingest cancelled before task creation for paper_id=%s", paper_id)
+            try:
+                await _shielded_compensate(vector_store, paper_id)
+            except asyncio.CancelledError:
+                logger.warning("Second cancel during compensation; continuing in background paper_id=%s", paper_id)
+                raise
+            except Exception:
+                logger.error("Cancel compensation failed for paper_id=%s", paper_id, exc_info=True)
+            raise  # re-raise the original CancelledError, not the compensation failure
         except Exception:
             # No background task owns the paper: don't leave a pending orphan that 409s re-uploads (#719).
             await ingest_service.mark_paper_failed(paper_id)

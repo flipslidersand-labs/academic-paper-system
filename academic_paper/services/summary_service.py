@@ -24,6 +24,7 @@ from academic_paper.db import (
 from academic_paper.errors import NotConfiguredError, NotFoundError, _safe_error_message, mapped_errors
 from academic_paper.models import PaperSummary
 from academic_paper.scorer import compute_score
+from academic_paper.services.ingest_service import _persist_shielded
 from academic_paper.telemetry import get_tracer
 
 logger = logging.getLogger(__name__)
@@ -31,12 +32,15 @@ tracer = get_tracer()
 
 
 def _summary_response(paper_id: int, model: str, summary: dict, cached: bool) -> dict:
-    """Build the summary response; summary fields come from PaperSummary.model_fields."""
+    """Build the summary response; summary fields come from PaperSummary.model_fields.
+
+    A missing key and a NULL column (None) both fall back to the PaperSummary default (#932).
+    """
     defaults = PaperSummary().model_dump()
     return {
         "paper_id": paper_id,
         "model": model,
-        **{f: summary.get(f, defaults[f]) for f in PaperSummary.model_fields},
+        **{f: v if (v := summary.get(f)) is not None else defaults[f] for f in PaperSummary.model_fields},
         "cached": cached,
     }
 
@@ -234,10 +238,19 @@ async def run_summarize_all(job_id: str, summarizer, llm, job_store) -> None:
         logger.exception("Background summarize-all job=%s failed", job_id)
         job.status = "failed"
         job.errors.append(_safe_error_message(e))
+    except asyncio.CancelledError:
+        # CancelledError は BaseException で `except Exception` に掛からない。放置すると
+        # status=running のまま finished_at だけ入って永続化され、再起動まで 409 が続く (#934)。
+        # in-memory を終端状態にして(finally が persist する)再送出する。
+        logger.warning("Background summarize-all job=%s cancelled", job_id)
+        job.status = "failed"
+        job.errors.append("cancelled")
+        raise
     finally:
         job.finished_at = time.time()
         try:
-            await job_store.persist(job)
+            # 再キャンセルされても最終状態を残すため shield して settle を待つ (#872 と同じ)。
+            await _persist_shielded(job_store, job)
         except Exception:
             # in-memory の job は既に終端状態。ここで投げても状態は変わらない (#642)。
             logger.error("Failed to persist final state of job=%s", job_id, exc_info=True)
