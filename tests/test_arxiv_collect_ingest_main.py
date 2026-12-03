@@ -106,8 +106,10 @@ def test_main_passes_arguments_to_run_collect(monkeypatch):
         fetch_args.update(categories=categories, max_results=max_results, from_date=from_date, until_date=until_date)
         return papers
 
-    def fake_run_collect(label, got_papers, ingest_fn, summary_file):
-        collect_args.update(label=label, papers=got_papers, ingest_fn=ingest_fn, summary_file=summary_file)
+    def fake_run_collect(label, got_papers, ingest_fn, summary_file, *, label_keys=()):
+        collect_args.update(
+            label=label, papers=got_papers, ingest_fn=ingest_fn, summary_file=summary_file, label_keys=label_keys
+        )
 
     monkeypatch.setattr(
         sys,
@@ -142,6 +144,7 @@ def test_main_passes_arguments_to_run_collect(monkeypatch):
         "until_date": "2024-10-31",
     }
     assert collect_args["label"] == "arXiv"
+    assert collect_args["label_keys"] == ("arxiv_id",)
     assert collect_args["papers"] is papers
     assert collect_args["summary_file"] == "/tmp/s.json"
 

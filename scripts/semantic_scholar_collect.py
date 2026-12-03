@@ -210,6 +210,7 @@ def main() -> None:
         lambda client, paper: ingest_paper(client, paper, args.api_url, poll_timeout=args.poll_timeout),
         args.summary_file,
         fetch_error=fetch_error,
+        label_keys=("paperId",),
     )
 
 

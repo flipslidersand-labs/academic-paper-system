@@ -383,6 +383,7 @@ def run_collect(
     summary_file: str | None,
     *,
     fetch_error: str | None = None,
+    label_keys: tuple[str, ...] = (),
 ) -> None:
     """Run the ingest loop for *papers* and handle summary / exit-code.
 
@@ -390,6 +391,10 @@ def run_collect(
     minimum ``"status"`` (``"ingested"`` or ``"duplicate"``) and ``"label"``
     (string used for per-paper log output).  Any additional keys are stored
     verbatim in the detail list inside the summary JSON.
+
+    When ``ingest_fn`` raises, the failure log labels the paper with the first
+    non-empty value among *label_keys* (cut to 16 chars), or ``"?"`` when none
+    matches.  Each collector passes its own ID keys.
 
     Exits with code 1 when any paper failed.
     """
@@ -408,7 +413,7 @@ def run_collect(
                 print(f"  {tag} [{_one_line(label)}] {title}")
                 detail.append({"label": label, "status": status, **result})
             except Exception as exc:
-                label = _paper_label(paper)
+                label = _paper_label(paper, label_keys)
                 counts["failed"] += 1
                 print(f"  ERR  [{_one_line(label)}] {_one_line(exc)}", file=sys.stderr)
                 detail.append({"label": label, "status": "failed", "error": str(exc)})
@@ -433,9 +438,12 @@ def _one_line(value: object) -> str:
     return _CONTROL_CHARS_RE.sub(" ", str(value))
 
 
-def _paper_label(paper: dict) -> str:
-    """Best-effort one-line identifier for a paper dict, used in error logs."""
-    for key in ("arxiv_id", "paperId", "pmc_id", "id"):
+def _paper_label(paper: dict, label_keys: tuple[str, ...]) -> str:
+    """Best-effort identifier for a paper dict, used in error logs.
+
+    Looks only at *label_keys* (in order); the caller owns the source-specific key names.
+    """
+    for key in label_keys:
         val = paper.get(key)
         if val:
             return str(val)[:16]
