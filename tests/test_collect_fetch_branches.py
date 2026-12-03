@@ -94,6 +94,29 @@ def test_openalex_http_error_sets_fetch_error_and_keeps_earlier_pages(sleeps):
 
 
 @respx.mock
+def test_openalex_fetch_non_json_200_sets_fetch_error(sleeps):
+    """A proxy/CDN returning HTML with status 200 must not raise; it is recorded as fetch_error (#944)."""
+    respx.get(openalex_collect.OPENALEX_API).mock(return_value=httpx.Response(200, text="<html>"))
+
+    papers, err = openalex_collect.fetch_papers("rag")
+
+    assert papers == []
+    assert err
+
+
+@respx.mock
+def test_openalex_non_json_200_after_first_page_keeps_earlier_papers(sleeps):
+    respx.get(openalex_collect.OPENALEX_API).mock(
+        side_effect=[_oa_page([_oa_work(1)], "cur-2"), httpx.Response(200, text="<html>")]
+    )
+
+    papers, err = openalex_collect.fetch_papers("rag", max_results=10)
+
+    assert [p["id"].rsplit("/", 1)[-1] for p in papers] == ["W1"]
+    assert err
+
+
+@respx.mock
 def test_openalex_first_page_failure_returns_empty_with_error(sleeps):
     respx.get(openalex_collect.OPENALEX_API).mock(return_value=httpx.Response(500))
 
@@ -294,6 +317,31 @@ def test_s2_garbage_retry_after_falls_back_to_default(sleeps):
 
     assert err is None
     assert sleeps == [15]
+
+
+@respx.mock
+def test_s2_fetch_non_json_200_sets_fetch_error(sleeps):
+    """A proxy/CDN returning HTML with status 200 must not raise; it is recorded as fetch_error (#944)."""
+    respx.get(semantic_scholar_collect.S2_API).mock(return_value=httpx.Response(200, text="<html>"))
+
+    papers, err = semantic_scholar_collect.fetch_papers("rag", max_results=5)
+
+    assert papers == []
+    assert err
+
+
+@respx.mock
+def test_s2_non_json_200_after_first_page_keeps_earlier_papers(sleeps):
+    # max_results=5 -> limit=15; a full first page (15 papers, 1 with a PDF) lets the loop request page 2.
+    first = [_s2_paper(1)] + [{"paperId": f"n{i}", "title": "x", "openAccessPdf": None} for i in range(14)]
+    respx.get(semantic_scholar_collect.S2_API).mock(
+        side_effect=[_s2_page(first, total=100), httpx.Response(200, text="<html>")]
+    )
+
+    papers, err = semantic_scholar_collect.fetch_papers("rag", max_results=5)
+
+    assert [p["paperId"] for p in papers] == ["p1"]
+    assert err
 
 
 @respx.mock

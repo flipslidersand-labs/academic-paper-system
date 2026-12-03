@@ -84,12 +84,12 @@ def fetch_papers(
                 time.sleep(wait)
                 resp = httpx.get(S2_API, params=params, headers=headers, timeout=timeout)
             resp.raise_for_status()
+            data = resp.json()  # a proxy/CDN may return HTML with status 200 -> ValueError (#944)
         except Exception as exc:
             fetch_error = str(exc) or type(exc).__name__
             print(f"[s2] ERROR fetching offset={offset}: {fetch_error}", file=sys.stderr)
             break
 
-        data = resp.json()
         batch = data.get("data") or []
         if not batch:
             break
