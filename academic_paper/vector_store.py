@@ -28,18 +28,21 @@ def _reraise_qdrant_response(exc: UnexpectedResponse) -> None:
     raise _RetryableQdrantError(str(exc)) from exc
 
 
-_QDRANT_RETRYABLE = (_RetryableQdrantError, httpx.NetworkError, httpx.TimeoutException)
+# RemoteProtocolError = the server closed a keep-alive connection mid-request (#943, #976).
+# Only this subclass is added, not all of httpx.TransportError (UnsupportedProtocol etc. are not transient).
+_TRANSIENT_TRANSPORT_ERRORS = (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError)
+_QDRANT_RETRYABLE = (_RetryableQdrantError, *_TRANSIENT_TRANSPORT_ERRORS)
 
 
 def _is_wrapped_transport_error(exc: ResponseHandlingException) -> bool:
-    """True when qdrant-client wrapped a connection drop / timeout from httpx (#942).
+    """True when qdrant-client wrapped a connection drop / timeout / server disconnect from httpx (#942, #976).
 
     qdrant-client's send_inner wraps every exception in ResponseHandlingException(source),
-    so httpx.NetworkError/TimeoutException never reach with_retry directly. Other causes
+    so httpx.NetworkError/TimeoutException/RemoteProtocolError never reach with_retry directly. Other causes
     (validation errors, protocol/config errors) are not transient and are not retried.
     """
     cause = exc.args[0] if exc.args else None
-    return isinstance(cause, (httpx.NetworkError, httpx.TimeoutException))
+    return isinstance(cause, _TRANSIENT_TRANSPORT_ERRORS)
 
 
 def _qdrant_retry(fn):
