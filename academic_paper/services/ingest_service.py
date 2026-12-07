@@ -210,8 +210,15 @@ async def ingest_pipeline(
     def _write() -> None:
         # Connection lifecycle stays inside the worker thread (sqlite3 check_same_thread) (#855).
         with db_connection(get_settings().academic_db) as conn:
-            save_chunks(conn, paper_id, chunks_list)
-            update_paper_status(conn, paper_id, "indexed")
+            # One transaction: chunks, FTS rows and the 'indexed' status commit together or not
+            # at all, so a failure between the two writes never leaves a half-indexed paper (#927).
+            try:
+                save_chunks(conn, paper_id, chunks_list, commit=False)
+                update_paper_status(conn, paper_id, "indexed", commit=False)
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
 
     try:
         # Thousands of chunk INSERTs (+ FTS) must not block the event loop (#855).
