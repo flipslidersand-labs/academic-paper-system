@@ -40,6 +40,12 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - Stopped exposing API docs without authentication and added security headers to `/ui`.
 - Fixed an argparse injection through unquoted workflow expansion and removed direct shell interpolation of workflow inputs.
 - Container and dependency hardening: non-root container user, pinned image versions and digests, refreshed base images and dependencies (including `pillow`, `urllib3` and `certifi`) to clear audit findings, least-privilege workflow permissions, and SHA-pinned GitHub Actions.
+- `POST /papers/ingest` now checks the API key before the request body is read, through the `PreAuthBodyGuard` middleware. Previously an unauthenticated client could make the server read and write the whole body to a temporary file before receiving 401 ([#900](https://github.com/flipslidersand-labs/academic-paper-system/pull/900)).
+- Removed control characters from collector log labels and exception text, closing a remaining log-forging path ([#901](https://github.com/flipslidersand-labs/academic-paper-system/pull/901)).
+- Upgraded `libzstd1` in the runtime image to clear a HIGH finding reported by Trivy ([#898](https://github.com/flipslidersand-labs/academic-paper-system/pull/898)).
+- The weekly lock-update workflow no longer leaves a write-scoped token in `.git/config` while dependencies are resolved; the token is used only for the final push ([#902](https://github.com/flipslidersand-labs/academic-paper-system/pull/902)).
+- Removed a migration-record JSON with internal columns from the published `docs/`, added a test that rejects internal columns in any `docs/*.json`, and regenerated `docs/papers.json` with the allow-listed columns only ([#894](https://github.com/flipslidersand-labs/academic-paper-system/pull/894), [#904](https://github.com/flipslidersand-labs/academic-paper-system/pull/904)).
+- An authenticated `POST /papers/ingest` whose `Content-Length` exceeds `MAX_UPLOAD_MB` (plus a 1 MiB margin for multipart overhead) is now rejected with 413 before the body is read. Chunked uploads without a length are still stopped by the byte count in the upload stream ([#915](https://github.com/flipslidersand-labs/academic-paper-system/pull/915)).
 
 ### Fixed
 
@@ -52,3 +58,13 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - Scoring and validation: future publication dates clamp to a freshness of 0.5, out-of-range `published_date` values are rejected, and metadata is validated at ingest and in collector CLIs.
 - Workflow fixes: daily collection continues after an ingest failure, failures are surfaced, workflow runs are bounded with concurrency groups and timeouts, and portfolio publishing no longer commits empty output.
 - Refactoring for maintainability: the server was split into routers and service layers (ingest, summary, search), settings access moved to `get_settings()`, raw SQL moved into the database module, and duplicated collector and retry logic was consolidated.
+- A failed ingest job is no longer visible with `status=failed` and `finished_at=null` while the compensation steps run ([#903](https://github.com/flipslidersand-labs/academic-paper-system/pull/903)).
+- When an ingest is cancelled after the database write has completed, the job error now says the paper is indexed instead of leaving the mismatch silent ([#896](https://github.com/flipslidersand-labs/academic-paper-system/pull/896)).
+- Jobs that were still pending or running when the server restarted are marked `failed` with a `finished_at` timestamp, so they count toward the in-memory retention limit and no longer show `status=failed` with `finished_at=null` ([#914](https://github.com/flipslidersand-labs/academic-paper-system/pull/914)).
+- Re-ingesting a failed paper now validates the metadata before deleting the old row, so a 422 for invalid `authors` or `categories` no longer removes the failed paper and its chunks and summary ([#917](https://github.com/flipslidersand-labs/academic-paper-system/pull/917)).
+- Changing the author or category filter in the UI now returns to the first page instead of showing an empty list when a later page was open ([#916](https://github.com/flipslidersand-labs/academic-paper-system/pull/916)).
+- CI, vulnerability-scan and license-check runs on `main` are no longer cancelled by a later push; cancellation now applies to pull requests only ([#918](https://github.com/flipslidersand-labs/academic-paper-system/pull/918)).
+
+### Removed
+
+- Unused wrapper functions and imports in `academic_paper/server.py` left over from the router and service split; the tests that called them now call the service layer directly ([#919](https://github.com/flipslidersand-labs/academic-paper-system/pull/919)).

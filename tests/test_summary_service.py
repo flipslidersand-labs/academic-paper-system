@@ -257,3 +257,84 @@ def test_run_all_cancel_still_persists_finished_at(_db, llm, summarizer):
 
     (job,) = job_store.list_all()
     assert job.finished_at is not None
+
+
+def _persisted_job(db, job_id):
+    from academic_paper.jobs import JobStore
+
+    return JobStore._load_from_db(db, job_id)
+
+
+def test_run_summarize_all_cancelled_marks_job_failed(_db, llm, summarizer):
+    """キャンセルされたら job は failed・理由・finished_at 付きで永続化され、CancelledError は伝わる (#934)。"""
+    from academic_paper.jobs import job_store
+    from academic_paper.services.summary_service import run_summarize_all
+
+    _indexed_papers(_db, 1)
+    summarizer.summarize = AsyncMock(side_effect=asyncio.CancelledError())
+    job_store._db_path = _db
+
+    async def go():
+        job = await job_store.create(kind="summarize-all")
+        with pytest.raises(asyncio.CancelledError):
+            await run_summarize_all(job.id, summarizer, llm, job_store)
+        return job
+
+    job = asyncio.run(go())
+    assert job.status == "failed"
+    assert job.finished_at is not None
+    assert any("cancelled" in e for e in job.errors)
+    stored = _persisted_job(_db, job.id)
+    assert stored is not None
+    assert stored.status == "failed"
+    assert stored.finished_at is not None
+    assert any("cancelled" in e for e in stored.errors)
+    # failed なので新規ジョブを作れる (= POST が 409 にならない)
+    assert asyncio.run(job_store.create_if_not_running(kind="summarize-all")) is not None
+
+
+def test_run_summarize_all_cancelled_twice_still_persists_failed(_db, llm, summarizer):
+    """最終 persist 中に再キャンセルされても failed 状態が永続化される (#934)。"""
+    from academic_paper.jobs import job_store
+    from academic_paper.services.summary_service import run_summarize_all
+
+    _indexed_papers(_db, 1)
+    job_store._db_path = _db
+
+    async def go():
+        job = await job_store.create(kind="summarize-all")
+        real = job_store.persist
+        started = asyncio.Event()
+        calls = {"n": 0}
+
+        async def slow_persist(j):
+            calls["n"] += 1
+            if calls["n"] == 1:  # running 化
+                await real(j)
+                return
+            started.set()
+            await asyncio.sleep(0.05)
+            await real(j)
+
+        blocker = asyncio.Event()
+
+        async def hang(*a, **k):
+            await blocker.wait()
+
+        summarizer.summarize = hang
+        with patch.object(job_store, "persist", slow_persist):
+            task = asyncio.create_task(run_summarize_all(job.id, summarizer, llm, job_store))
+            await asyncio.sleep(0.05)  # summarize のブロック中まで進める
+            task.cancel()
+            await started.wait()
+            task.cancel()  # 最終 persist 中の再キャンセル
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        return job
+
+    job = asyncio.run(go())
+    stored = _persisted_job(_db, job.id)
+    assert stored is not None
+    assert stored.status == "failed"
+    assert stored.finished_at is not None
+    assert any("cancelled" in e for e in stored.errors)

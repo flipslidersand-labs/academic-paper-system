@@ -15,25 +15,11 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from academic_paper.config import get_settings
-from academic_paper.db import get_chunks, get_connection, save_chunks, save_paper
+from academic_paper.db import get_chunks, get_connection, save_chunks, save_paper, update_paper_status
 from academic_paper.embedder import EmbedderClient
 from academic_paper.jobs import job_store
 from academic_paper.server import _cleanup_orphaned_ingests, app
-
-
-def _wait_for_job(client, job_id, timeout=2.0):
-    """Poll GET /jobs/{job_id} until it leaves pending/running.
-
-    The background ingest job now persists via asyncio.to_thread (#277), so
-    it hands off to a real worker thread instead of running synchronously to
-    completion inline on the event loop before the request handler returns.
-    """
-    deadline = time.monotonic() + timeout
-    job = client.get(f"/jobs/{job_id}").json()
-    while job["status"] in ("pending", "running") and time.monotonic() < deadline:
-        time.sleep(0.01)
-        job = client.get(f"/jobs/{job_id}").json()
-    return job
+from tests.conftest import _wait_for_job, _wait_until
 
 
 @pytest.fixture
@@ -702,8 +688,12 @@ def test_ingest_async_job_failed_on_no_text(client):
     assert job["status"] == "failed"
     assert job["errors"]
 
-    paper = client.get(f"/papers/{body['paper_id']}").json()
-    assert paper["status"] == "failed"
+    # The job turns failed before mark_paper_failed finishes (#903): wait for the paper (#911).
+    def _paper_status():
+        return client.get(f"/papers/{body['paper_id']}").json()["status"]
+
+    _wait_until(lambda: _paper_status() == "failed")
+    assert _paper_status() == "failed"
 
 
 def test_ingest_async_upsert_failure_compensates_qdrant(client):
@@ -731,6 +721,13 @@ def test_ingest_async_upsert_failure_compensates_qdrant(client):
             job = _wait_for_job(client, body["job_id"])
 
         assert job["status"] == "failed"
+        # The job turns failed before mark_paper_failed / compensate_qdrant finish (#903):
+        # wait for both side effects before asserting on them (#911).
+        _wait_until(
+            lambda: (
+                delete_mock.await_count >= 1 and client.get(f"/papers/{body['paper_id']}").json()["status"] == "failed"
+            )
+        )
         delete_mock.assert_awaited_once_with(body["paper_id"])
         assert client.get(f"/papers/{body['paper_id']}").json()["status"] == "failed"
 
@@ -762,7 +759,7 @@ def test_ingest_async_job_failed_when_paper_status_update_raises(client):
 def test_safe_error_message_hides_internal_url_and_names_timeouts():
     """Regression (#474): job/score errors must not carry str(exc) (internal URLs),
     and an empty-str TimeoutError is still reported by name."""
-    from academic_paper.server import _safe_error_message
+    from academic_paper.errors import _safe_error_message
 
     req = httpx.Request("POST", "http://10.0.0.5:9092/embed/batch")
     http_err = httpx.HTTPStatusError(
@@ -821,7 +818,7 @@ def test_list_papers_pagination(client, temp_db):
 
 def test_parse_list_field_comma_separated(client):
     """_parse_list_field handles comma-separated strings and JSON decode errors."""
-    from academic_paper.server import _parse_list_field
+    from academic_paper.validators import _parse_list_field
 
     assert _parse_list_field(None) is None
     assert _parse_list_field('["a", "b"]') == ["a", "b"]
@@ -832,7 +829,7 @@ def test_parse_list_field_comma_separated(client):
 def test_parse_list_field_rejects_non_array_json(client):
     """Valid JSON that isn't an array of strings must be rejected, not silently
     CSV-split into corrupted fragments (#231)."""
-    from academic_paper.server import _parse_list_field
+    from academic_paper.validators import _parse_list_field
 
     for value in ('{"name": "Alice"}', "42", "true", '"just a string"', "[1, 2, 3]"):
         with pytest.raises(HTTPException) as exc_info:
@@ -843,7 +840,7 @@ def test_parse_list_field_rejects_non_array_json(client):
 def test_validate_published_date_rejects_out_of_range():
     """_validate_published_date rejects future dates and unreasonably old ones,
     even when they are formally valid ISO dates (#271)."""
-    from academic_paper.server import _validate_published_date
+    from academic_paper.validators import _validate_published_date
 
     _validate_published_date(None)
     _validate_published_date("2024-01-15")
@@ -881,7 +878,7 @@ def test_validate_published_date_rejects_out_of_range():
 def test_validate_published_date_rejects_non_canonical_format(value):
     """Only canonical YYYY-MM-DD is accepted; fromisoformat's looser forms
     (basic format, ISO week dates) would be stored verbatim (#851)."""
-    from academic_paper.server import _validate_published_date
+    from academic_paper.validators import _validate_published_date
 
     with pytest.raises(HTTPException) as exc_info:
         _validate_published_date(value)
@@ -900,7 +897,7 @@ def test_validate_published_date_rejects_non_canonical_format(value):
 )
 def test_validate_published_date_boundaries(value, ok):
     """Accepted boundary values pass; impossible calendar dates are 422 (#851)."""
-    from academic_paper.server import _validate_published_date
+    from academic_paper.validators import _validate_published_date
 
     if ok:
         _validate_published_date(value)
@@ -912,7 +909,7 @@ def test_validate_published_date_boundaries(value, ok):
 
 def test_sanitize_text_strips_control_chars():
     """_sanitize_text removes control chars (incl. newlines) from external metadata (#233)."""
-    from academic_paper.server import _sanitize_text
+    from academic_paper.validators import _sanitize_text
 
     assert _sanitize_text(None) is None
     assert _sanitize_text("Normal Title") == "Normal Title"
@@ -923,7 +920,7 @@ def test_sanitize_text_strips_control_chars():
 
 def test_parse_list_field_strips_control_chars():
     """_parse_list_field sanitizes each item of authors/categories (#233)."""
-    from academic_paper.server import _parse_list_field
+    from academic_paper.validators import _parse_list_field
 
     assert _parse_list_field('["A\\nlice", "Bob"]') == ["A lice", "Bob"]
     assert _parse_list_field("A\nlice,Bob\r\n") == ["A lice", "Bob"]
@@ -1154,7 +1151,7 @@ def test_http_exc_for_maps_embedding_count_mismatch_to_502():
     ValueError 400 branch — it is an upstream protocol failure, not bad client
     input (#336)."""
     from academic_paper.embedder import EmbeddingCountMismatchError
-    from academic_paper.server import _http_exc_for
+    from academic_paper.errors import _http_exc_for
 
     exc = _http_exc_for(EmbeddingCountMismatchError("3 vectors for 4 texts"), "fallback")
     assert exc.status_code == 502
@@ -1164,7 +1161,7 @@ def test_http_exc_for_maps_embedding_response_error_to_502():
     """A malformed 200 from embedding-svc (non-JSON / missing vectors) is an upstream
     protocol failure: 502, not the ValueError 400 or the catch-all 500 (#644)."""
     from academic_paper.embedder import EmbeddingResponseError
-    from academic_paper.server import _http_exc_for
+    from academic_paper.errors import _http_exc_for
 
     exc = _http_exc_for(EmbeddingResponseError("non-JSON body"), "fallback")
     assert exc.status_code == 502
@@ -1172,7 +1169,7 @@ def test_http_exc_for_maps_embedding_response_error_to_502():
 
 def test_http_exc_for_still_maps_plain_value_error_to_400():
     """_http_exc_for keeps ordinary ValueError (input validation) at 400 (#148)."""
-    from academic_paper.server import _http_exc_for
+    from academic_paper.errors import _http_exc_for
 
     exc = _http_exc_for(ValueError("no text"), "fallback")
     assert exc.status_code == 400
@@ -1224,6 +1221,7 @@ def test_search_keyword_returns_real_chunk_index(client, temp_db):
     """Regression (#131): keyword mode must return the real chunk_index, not always 0."""
     conn = get_connection(temp_db)
     paper_id = save_paper(conn, "kw.pdf", "hash-kw-idx", title="KW")
+    update_paper_status(conn, paper_id, "indexed")
     save_chunks(
         conn,
         paper_id,
@@ -1740,14 +1738,26 @@ def test_search_q_accepts_max_length(client, temp_db):
 
 
 def test_run_ingest_unlinks_tmpfile_when_job_missing(tmp_path):
-    """_run_ingest owns tmp cleanup even when the job is gone (early return) (#454)."""
+    """run_ingest owns tmp cleanup even when the job is gone (early return) (#454)."""
     import asyncio
 
-    from academic_paper.server import _run_ingest
+    from academic_paper.jobs import job_store
+    from academic_paper.services.ingest_service import run_ingest
 
     pdf = tmp_path / "leak.pdf"
     pdf.write_bytes(b"%PDF-1.4")
-    asyncio.run(_run_ingest("no-such-job", str(pdf), 1, "h", "f.pdf"))
+    asyncio.run(
+        run_ingest(
+            "no-such-job",
+            str(pdf),
+            1,
+            "h",
+            "f.pdf",
+            embedder=MagicMock(),
+            vector_store=MagicMock(),
+            job_store=job_store,
+        )
+    )
     assert not pdf.exists()
 
 
@@ -1755,7 +1765,8 @@ def test_run_ingest_unlinks_tmpfile_when_persist_fails(tmp_path):
     """A failing initial job persist must not leak the temp PDF (#454)."""
     import asyncio
 
-    from academic_paper.server import _run_ingest
+    from academic_paper.jobs import job_store
+    from academic_paper.services.ingest_service import run_ingest
 
     pdf = tmp_path / "leak2.pdf"
     pdf.write_bytes(b"%PDF-1.4")
@@ -1765,7 +1776,11 @@ def test_run_ingest_unlinks_tmpfile_when_persist_fails(tmp_path):
         patch("academic_paper.server.job_store.persist", AsyncMock(side_effect=RuntimeError("db"))),
     ):
         # persist 失敗はログ化して握る (#725)。例外は伝播せず、tmp も消える。
-        asyncio.run(_run_ingest("j", str(pdf), 1, "h", "f.pdf"))
+        asyncio.run(
+            run_ingest(
+                "j", str(pdf), 1, "h", "f.pdf", embedder=MagicMock(), vector_store=MagicMock(), job_store=job_store
+            )
+        )
     assert not pdf.exists()
 
 

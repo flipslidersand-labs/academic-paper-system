@@ -1,4 +1,6 @@
 """Tests for the summary cache-hit path and _run_summarize_all failure branches (#491)."""
+# run_summarize_all is called directly (the former server._run_summarize_all wrapper only
+# forwarded app.state.summarizer / app.state.llm / job_store).
 
 import asyncio
 import sqlite3
@@ -10,7 +12,8 @@ from fastapi.testclient import TestClient
 from academic_paper.config import get_settings
 from academic_paper.db import get_connection, save_chunks, save_paper
 from academic_paper.jobs import job_store
-from academic_paper.server import _run_summarize_all, app
+from academic_paper.server import app
+from academic_paper.services.summary_service import run_summarize_all
 
 SUMMARY = {"objective": "o", "method": "m", "results": "r", "limitations": "l", "keywords": ["k"]}
 
@@ -74,7 +77,7 @@ def test_post_summary_missing_paper_returns_404(client):
 def _run_job():
     async def go():
         job = await job_store.create(kind="summarize-all")
-        await _run_summarize_all(job.id)
+        await run_summarize_all(job.id, app.state.summarizer, app.state.llm, job_store)
         return job
 
     return asyncio.run(go())

@@ -60,18 +60,22 @@ async def _body():
     yield f"\r\n--{_BOUNDARY}--\r\n".encode()
 
 
-async def _post_async(path: str, key: str | None, counting: _Counting, root_path: str = ""):
+async def _post_async(
+    path: str, key: str | None, counting: _Counting, root_path: str = "", content_length: str | None = None
+):
     headers: dict[str, str | bytes] = {"content-type": f"multipart/form-data; boundary={_BOUNDARY}"}
     if key is not None:
         headers["X-API-Key"] = key.encode("latin-1")  # bytes: httpx rejects non-ASCII str headers
+    if content_length is not None:  # an async-generator body is sent chunked, so declare the length explicitly
+        headers["Content-Length"] = content_length
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=counting, root_path=root_path), base_url="http://t"
     ) as c:
         return await c.post(path, content=_body(), headers=headers)
 
 
-def _post(path: str, key: str | None, counting: _Counting, root_path: str = ""):
-    return asyncio.run(_post_async(path, key, counting, root_path))
+def _post(path: str, key: str | None, counting: _Counting, root_path: str = "", content_length: str | None = None):
+    return asyncio.run(_post_async(path, key, counting, root_path, content_length))
 
 
 @pytest.fixture
@@ -129,3 +133,150 @@ def test_real_app_rejects_before_the_body_and_keeps_security_headers(keys):
     assert r.status_code == 401
     assert counting.read_at_response < len(_CHUNK) * _CHUNKS // 10
     assert r.headers["x-content-type-options"] == "nosniff"
+
+
+# --- Content-Length precheck after authentication (#892) -------------------------------------------------
+
+_BODY_LEN = len(_CHUNK) * _CHUNKS + 200  # ~10 MiB multipart body (the part headers/boundaries add < 200 bytes)
+
+
+@pytest.fixture
+def small_limit():
+    """max_upload_mb=1 -> the guard rejects a declared Content-Length above 1 MiB + the multipart margin."""
+    with patch.object(get_settings(), "max_upload_mb", 1):
+        yield
+
+
+def test_oversized_content_length_is_413_without_reading_the_body(keys, small_limit):
+    counting = _Counting(_make_app())
+    r = _post("/papers/ingest", "ing", counting, content_length=str(_BODY_LEN))
+    assert r.status_code == 413
+    assert r.json() == {"detail": "File too large (max 1 MB)"}
+    assert counting.read_at_response is not None
+    assert counting.read_at_response < len(_CHUNK) * _CHUNKS // 10  # not the ~10 MiB upload
+
+
+def test_oversized_content_length_never_reaches_stream_upload_to_tmp(keys, small_limit):
+    from academic_paper.server import app
+
+    counting = _Counting(app)
+    with patch("academic_paper.services.ingest_service.stream_upload_to_tmp") as stream:
+        r = _post("/papers/ingest", "ing", counting, content_length=str(_BODY_LEN))
+    assert r.status_code == 413
+    stream.assert_not_called()
+    assert counting.read_at_response < len(_CHUNK) * _CHUNKS // 10
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_bad_key_still_gets_401_for_an_oversized_content_length(keys, small_limit):
+    r = _post("/papers/ingest", "wrong", _Counting(_make_app()), content_length=str(_BODY_LEN))
+    assert r.status_code == 401
+
+
+def test_oversized_content_length_is_413_when_auth_is_disabled(small_limit):
+    s = get_settings()
+    with patch.object(s, "api_key", ""), patch.object(s, "api_keys", ""), patch.object(s, "ingest_api_key", ""):
+        r = _post("/papers/ingest", None, _Counting(_make_app()), content_length=str(_BODY_LEN))
+    assert r.status_code == 413
+
+
+def test_content_length_within_limit_plus_margin_reaches_the_route(keys):
+    """~10 MiB body with a 10 MB limit: the multipart overhead alone must not trip the precheck."""
+    with patch.object(get_settings(), "max_upload_mb", 10):
+        r = _post("/papers/ingest", "ing", _Counting(_make_app()), content_length=str(_BODY_LEN))
+    assert r.status_code == 200
+
+
+def test_no_content_length_is_left_to_the_streaming_check(keys, small_limit):
+    """Chunked upload (no Content-Length): the guard does not decide; the route's own check still runs."""
+    r = _post("/papers/ingest", "ing", _Counting(_make_app()))
+    assert r.status_code == 200  # the test route has no streaming cap; the point is the guard let it through
+
+
+@pytest.mark.parametrize("value", ["abc", "-5", ""])
+def test_malformed_content_length_is_ignored_by_the_guard(keys, small_limit, value):
+    r = _post("/papers/ingest", "ing", _Counting(_make_app()), content_length=value)
+    assert r.status_code == 200
+
+
+# --- GUARDED stays in step with the routes (#963) --------------------------------------------------------
+
+
+def _required_scopes(dependant) -> set[Scope]:
+    """Scopes asked for by ``require_scope`` anywhere in the route's dependency tree."""
+    found: set[Scope] = set(getattr(dependant.call, "required_scopes", ()))
+    for sub in dependant.dependencies:
+        found |= _required_scopes(sub)
+    return found
+
+
+def _api_routes(app: FastAPI) -> list:
+    """Every API route with its full path, including routes added through ``include_router``.
+
+    Newer FastAPI keeps included routers lazy (``app.routes`` holds a placeholder), so go through
+    ``iter_route_contexts`` when it exists; the context exposes the effective path, methods and dependant.
+    """
+    from fastapi.routing import APIRoute
+
+    try:
+        from fastapi.routing import iter_route_contexts
+    except ImportError:  # older FastAPI: include_router copies the routes into app.routes
+        candidates = list(app.routes)
+    else:
+        candidates = list(iter_route_contexts(app.routes))
+    return [c for c in candidates if isinstance(getattr(c, "original_route", c), APIRoute)]
+
+
+def _unguarded(app: FastAPI) -> list[str]:
+    """Routes that take a request body or require the ingest scope but are missing from GUARDED."""
+    missing = []
+    for route in _api_routes(app):
+        takes_body = route.body_field is not None
+        if not takes_body and Scope.INGEST not in _required_scopes(route.dependant):
+            continue
+        for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
+            required = PreAuthBodyGuard.GUARDED.get((method, route.path))
+            if required is None or not _required_scopes(route.dependant) <= required:
+                missing.append(f"{method} {route.path}")
+    return missing
+
+
+def test_every_body_route_with_ingest_scope_is_guarded():
+    """A body-carrying (multipart/JSON) route or an ingest-scope route must be listed in GUARDED, else the body
+    is read before authentication."""
+    from academic_paper.server import app
+
+    assert _unguarded(app) == []
+
+
+def test_every_guarded_entry_is_a_real_route():
+    """A renamed route leaves a stale GUARDED entry that silently stops protecting anything."""
+    from academic_paper.server import app
+
+    routes = {(m, r.path) for r in _api_routes(app) for m in r.methods}
+    assert set(PreAuthBodyGuard.GUARDED) <= routes
+
+
+def test_unlisted_body_route_is_detected():
+    """The check itself fails when a body route is added without a GUARDED entry."""
+    app = _make_app()
+
+    @app.post("/papers/new-upload")
+    async def new_upload(file: UploadFile = File(...)):
+        return {"ok": True}
+
+    @app.post("/papers/new-ingest", dependencies=[Depends(require_scope(Scope.INGEST))])
+    async def new_ingest():
+        return {"ok": True}
+
+    assert _unguarded(app) == ["POST /papers/new-upload", "POST /papers/new-ingest"]
+
+
+def test_renamed_ingest_route_is_detected():
+    app = FastAPI()
+
+    @app.post("/papers/ingest-v2", dependencies=[Depends(require_scope(Scope.INGEST))])
+    async def ingest(file: UploadFile = File(...)):
+        return {"ok": True}
+
+    assert _unguarded(app) == ["POST /papers/ingest-v2"]

@@ -131,6 +131,9 @@ def classify_error(exc: Exception, fallback_msg: str = "") -> ErrorInfo:
         return ErrorInfo("upstream_unavailable", 503, "Upstream service unavailable")
     if isinstance(exc, (httpx.TimeoutException, httpx.NetworkError)):
         return ErrorInfo("upstream_timeout", 503, "Upstream service timeout or network error")
+    if isinstance(exc, httpx.RemoteProtocolError):
+        # Server closed a keep-alive connection mid-request: a transient upstream failure (#943).
+        return ErrorInfo("upstream_unavailable", 503, "Upstream service unavailable")
     if isinstance(exc, TimeoutError):
         # builtin TimeoutError is not an httpx.TimeoutException; it is an expected boundary
         # condition the client should retry/split on, not an unclassified error (#423).

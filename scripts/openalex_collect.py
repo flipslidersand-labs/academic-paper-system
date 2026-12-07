@@ -34,29 +34,11 @@ FIELDS = ",".join(
         "publication_date",
         "authorships",
         "topics",
-        "abstract_inverted_index",
         "ids",
         "open_access",
         "primary_location",
     ]
 )
-
-
-def reconstruct_abstract(inverted_index: dict | None) -> str:
-    """Reconstruct abstract text from OpenAlex inverted index format.
-
-    The inverted index maps each word to a list of positions:
-    {"word": [pos1, pos2, ...], ...}
-    We sort all (position, word) pairs and join them.
-    """
-    if not inverted_index:
-        return ""
-    pairs: list[tuple[int, str]] = []
-    for word, positions in inverted_index.items():
-        for pos in positions:
-            pairs.append((pos, word))
-    pairs.sort()
-    return " ".join(word for _, word in pairs)
 
 
 def extract_arxiv_id(work: dict) -> str:
@@ -129,12 +111,12 @@ def fetch_papers(
         try:
             resp = httpx.get(OPENALEX_API, params=params, timeout=timeout)
             resp.raise_for_status()
+            data = resp.json()  # a proxy/CDN may return HTML with status 200 -> ValueError (#944)
         except Exception as exc:
             fetch_error = str(exc) or type(exc).__name__
             print(f"[openalex] ERROR fetching page: {fetch_error}", file=sys.stderr)
             break
 
-        data = resp.json()
         results = data.get("results") or []
         if not results:
             break
@@ -255,6 +237,7 @@ def main() -> None:
         lambda client, work: ingest_paper(client, work, args.api_url, poll_timeout=args.poll_timeout),
         args.summary_file,
         fetch_error=fetch_error,
+        label_keys=("id",),
     )
 
 

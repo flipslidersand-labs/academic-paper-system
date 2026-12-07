@@ -1,8 +1,10 @@
 import asyncio
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
-from qdrant_client.http.exceptions import UnexpectedResponse
+from pydantic import ValidationError
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
 from academic_paper.vector_store import _QDRANT_RETRYABLE, QdrantStore, make_qdrant_id
 
@@ -439,6 +441,95 @@ def test_qdrant_ops_retry_policy_by_status(op, status, expected_calls):
         assert excinfo.value is error  # _RetryableQdrantError は外に漏れない
         assert getattr(mock_client, client_method).call_count == expected_calls
         assert mock_sleep.call_count == max(expected_calls - 1, 0)
+
+
+# ---------------------------------------------------------------------------
+# #942: qdrant-client が httpx 例外を包む ResponseHandlingException のリトライ
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("op", list(_OPS))
+@pytest.mark.parametrize("cause", [httpx.ConnectError("x"), httpx.ReadTimeout("x")], ids=["connect", "timeout"])
+def test_qdrant_retries_wrapped_transport_error(op, cause):
+    """ResponseHandlingException(httpx の接続断/タイムアウト) は 3 回目で成功するまで再試行される (#942)"""
+    run, client_method = _OPS[op]
+    with patch("academic_paper.vector_store.QdrantClient") as MockClient:  # noqa: N806
+        mock_client = MagicMock()
+        MockClient.return_value = mock_client
+        mock_client.get_collections.return_value.collections = []
+        getattr(mock_client, client_method).side_effect = [
+            ResponseHandlingException(cause),
+            ResponseHandlingException(cause),
+            MagicMock(),
+        ]
+
+        store = QdrantStore(url="http://test", collection="c")
+        with patch("academic_paper.retry.time.sleep") as mock_sleep:
+            run(store)
+
+        assert getattr(mock_client, client_method).call_count == 3
+        assert mock_sleep.call_count == 2
+
+
+def test_qdrant_search_retries_wrapped_transport_error_and_succeeds():
+    """検索でも包まれた接続断を再試行し、成功した結果を返す (#942)"""
+    with patch("academic_paper.vector_store.QdrantClient") as MockClient:  # noqa: N806
+        mock_client = MagicMock()
+        MockClient.return_value = mock_client
+        point = MagicMock(id="p1", score=0.5, payload={"a": 1})
+        mock_client.query_points.side_effect = [
+            ResponseHandlingException(httpx.ConnectError("x")),
+            ResponseHandlingException(httpx.ConnectError("x")),
+            MagicMock(points=[point]),
+        ]
+
+        store = QdrantStore(url="http://test", collection="c")
+        with patch("academic_paper.retry.time.sleep"):
+            result = store._search([0.1] * 768, limit=10)
+
+        assert mock_client.query_points.call_count == 3
+        assert result == [{"id": "p1", "score": 0.5, "payload": {"a": 1}}]
+
+
+def test_qdrant_wrapped_transport_error_final_failure_raises_original():
+    """3 回とも包まれた接続断なら、最終失敗は元の ResponseHandlingException (内部マーカーは漏れない) (#942)"""
+    with patch("academic_paper.vector_store.QdrantClient") as MockClient:  # noqa: N806
+        mock_client = MagicMock()
+        MockClient.return_value = mock_client
+        error = ResponseHandlingException(httpx.ConnectError("x"))
+        mock_client.query_points.side_effect = error
+
+        store = QdrantStore(url="http://test", collection="c")
+        with patch("academic_paper.retry.time.sleep") as mock_sleep:
+            with pytest.raises(ResponseHandlingException) as excinfo:
+                store._search([0.1] * 768, limit=10)
+
+        assert excinfo.value is error
+        assert mock_client.query_points.call_count == 3
+        assert mock_sleep.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [ValidationError.from_exception_data("m", []), ValueError("x"), httpx.UnsupportedProtocol("x")],
+    ids=["validation", "value-error", "non-network-transport"],
+)
+def test_qdrant_does_not_retry_wrapped_non_network_error(cause):
+    """原因が接続断/タイムアウトでない ResponseHandlingException は 1 回で送出する (#942)"""
+    with patch("academic_paper.vector_store.QdrantClient") as MockClient:  # noqa: N806
+        mock_client = MagicMock()
+        MockClient.return_value = mock_client
+        error = ResponseHandlingException(cause)
+        mock_client.query_points.side_effect = error
+
+        store = QdrantStore(url="http://test", collection="c")
+        with patch("academic_paper.retry.time.sleep") as mock_sleep:
+            with pytest.raises(ResponseHandlingException) as excinfo:
+                store._search([0.1] * 768, limit=10)
+
+        assert excinfo.value is error
+        assert mock_client.query_points.call_count == 1
+        mock_sleep.assert_not_called()
 
 
 def test_reraise_qdrant_response_translates_status():

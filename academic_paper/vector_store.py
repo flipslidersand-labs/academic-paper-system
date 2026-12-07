@@ -3,7 +3,7 @@ import uuid
 
 import httpx
 from qdrant_client import QdrantClient
-from qdrant_client.http.exceptions import UnexpectedResponse
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 from qdrant_client.models import Distance, FieldCondition, Filter, FilterSelector, MatchValue, PointStruct, VectorParams
 
 from academic_paper.config import get_settings
@@ -31,14 +31,35 @@ def _reraise_qdrant_response(exc: UnexpectedResponse) -> None:
 _QDRANT_RETRYABLE = (_RetryableQdrantError, httpx.NetworkError, httpx.TimeoutException)
 
 
+def _is_wrapped_transport_error(exc: ResponseHandlingException) -> bool:
+    """True when qdrant-client wrapped a connection drop / timeout from httpx (#942).
+
+    qdrant-client's send_inner wraps every exception in ResponseHandlingException(source),
+    so httpx.NetworkError/TimeoutException never reach with_retry directly. Other causes
+    (validation errors, protocol/config errors) are not transient and are not retried.
+    """
+    cause = exc.args[0] if exc.args else None
+    return isinstance(cause, (httpx.NetworkError, httpx.TimeoutException))
+
+
 def _qdrant_retry(fn):
-    """Run fn with retries; after the final attempt re-raise the original UnexpectedResponse.
+    """Run fn with retries; after the final attempt re-raise the original exception.
 
     _RetryableQdrantError is an internal retry marker. Callers (summarizer fallback,
-    server._http_exc_for) classify UnexpectedResponse, so it must not leak out (#472).
+    errors._http_exc_for) classify UnexpectedResponse / ResponseHandlingException, so it
+    must not leak out (#472, #942).
     """
+
+    def _attempt():
+        try:
+            return fn()
+        except ResponseHandlingException as exc:
+            if _is_wrapped_transport_error(exc):
+                raise _RetryableQdrantError(str(exc)) from exc
+            raise
+
     try:
-        return with_retry(fn, attempts=3, base_delay=1.0, exceptions=_QDRANT_RETRYABLE)
+        return with_retry(_attempt, attempts=3, base_delay=1.0, exceptions=_QDRANT_RETRYABLE)
     except _RetryableQdrantError as exc:
         raise exc.__cause__ from None
 

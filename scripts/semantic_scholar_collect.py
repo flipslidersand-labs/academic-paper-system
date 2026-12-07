@@ -84,12 +84,12 @@ def fetch_papers(
                 time.sleep(wait)
                 resp = httpx.get(S2_API, params=params, headers=headers, timeout=timeout)
             resp.raise_for_status()
+            data = resp.json()  # a proxy/CDN may return HTML with status 200 -> ValueError (#944)
         except Exception as exc:
             fetch_error = str(exc) or type(exc).__name__
             print(f"[s2] ERROR fetching offset={offset}: {fetch_error}", file=sys.stderr)
             break
 
-        data = resp.json()
         batch = data.get("data") or []
         if not batch:
             break
@@ -98,7 +98,8 @@ def fetch_papers(
             pid = paper.get("paperId", "")
             if not pid or pid in seen:
                 continue
-            if not paper.get("openAccessPdf"):
+            # openAccessPdf may be a dict without a usable url ({"url": None} / {"url": ""} / {}).
+            if not (paper.get("openAccessPdf") or {}).get("url"):
                 continue
             seen.add(pid)
             papers.append(paper)
@@ -210,6 +211,7 @@ def main() -> None:
         lambda client, paper: ingest_paper(client, paper, args.api_url, poll_timeout=args.poll_timeout),
         args.summary_file,
         fetch_error=fetch_error,
+        label_keys=("paperId",),
     )
 
 

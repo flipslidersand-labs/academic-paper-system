@@ -10,7 +10,7 @@ on:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -19,6 +19,7 @@ jobs:
     # Bumped 2026-09-17 (#341): fcccf3f5 -> 7669aed3 (adds PR coverage-diff
     # comment to python-test.yml, then removes job-level permissions that
     # caused org-wide startup_failure). CI green confirmed before merge.
+    # Re-pinned (#883): 7669aed3 -> 12bd8934 (same content; 12bd8934 is the current pin).
     uses: flipslidersand-labs/qa-workflows/.github/workflows/python-test.yml@12bd89340d2f4a027fe4680583d2c82c602b6725
     with:
       # scripts/ は academic_paper と合算計測される (pyproject.toml

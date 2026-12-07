@@ -209,10 +209,20 @@ def test_pubmed_parse_article_without_pmc_id_returns_none():
     assert pubmed_collect._parse_article(ET.fromstring("<article/>")) is None
 
 
-def test_openalex_reconstruct_abstract():
-    inverted = {"deep": [0], "learning": [1], "wins": [2]}
-    assert openalex_collect.reconstruct_abstract(inverted) == "deep learning wins"
-    assert openalex_collect.reconstruct_abstract(None) == ""
+def test_openalex_request_does_not_select_abstract_inverted_index(monkeypatch):
+    """#952: the collector never reads the abstract, so the API request must not ask for it."""
+    assert "abstract_inverted_index" not in openalex_collect.FIELDS.split(",")
+    assert not hasattr(openalex_collect, "reconstruct_abstract")
+
+    captured: dict = {}
+
+    def fake_get(url, params=None, timeout=None):
+        captured.update(params or {})
+        raise RuntimeError("stop after capturing the request")
+
+    monkeypatch.setattr(openalex_collect.httpx, "get", fake_get)
+    openalex_collect.fetch_papers("rag", max_results=1)
+    assert "abstract_inverted_index" not in captured["select"].split(",")
 
 
 def test_openalex_pdf_url_prefers_arxiv():
@@ -506,6 +516,34 @@ def test_openalex_ingest_paper_metadata_source(monkeypatch):
         "published_date": "",
         "source": "openalex",
     }
+
+
+# --- #961: each collector passes its own ID keys to run_collect ---
+
+
+def _recorded_label_keys(monkeypatch, module, argv):
+    seen = {}
+    monkeypatch.setattr(module, "run_collect", lambda *a, **k: seen.update(k))
+    monkeypatch.setattr("sys.argv", argv)
+    module.main()
+    return seen["label_keys"]
+
+
+def test_s2_main_passes_paper_id_label_key(monkeypatch):
+    monkeypatch.setattr(semantic_scholar_collect, "fetch_papers", lambda **k: ([{"paperId": "p1"}], None))
+    assert _recorded_label_keys(monkeypatch, semantic_scholar_collect, ["s2"]) == ("paperId",)
+
+
+def test_openalex_main_passes_id_label_key(monkeypatch):
+    monkeypatch.setattr(openalex_collect, "fetch_papers", lambda **k: ([{"id": "https://openalex.org/W1"}], None))
+    assert _recorded_label_keys(monkeypatch, openalex_collect, ["openalex"]) == ("id",)
+
+
+def test_pubmed_main_passes_pmc_id_label_key(monkeypatch):
+    monkeypatch.setattr(pubmed_collect.time, "sleep", lambda s: None)
+    monkeypatch.setattr(pubmed_collect, "fetch_pmc_ids", lambda *a, **k: ["1"])
+    monkeypatch.setattr(pubmed_collect, "fetch_paper_metadata", lambda *a, **k: [{"pmc_id": "1"}])
+    assert _recorded_label_keys(monkeypatch, pubmed_collect, ["pubmed"]) == ("pmc_id",)
 
 
 # --- #528: pubmed uses shared helpers ---

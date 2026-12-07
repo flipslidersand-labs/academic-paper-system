@@ -305,12 +305,34 @@ def save_chunks(conn: sqlite3.Connection, paper_id: int, chunks: list[dict]) -> 
     conn.commit()
 
 
-def _decode_json_fields(row, fields: tuple[str, ...]) -> dict:
-    """Convert a row to a dict, json.loads-ing the given non-empty fields."""
+def _safe_json_loads(raw, column: str, row_id, default=None):
+    """json.loads ``raw``; on a corrupt value log column + row id (never the value) and return ``default``.
+
+    One hand-edited or partially written row must not fail a whole listing or server startup (#931).
+    """
+    try:
+        return json.loads(raw)
+    except (ValueError, TypeError) as e:
+        logger.warning("Corrupt JSON in column %s (row id %s): %s; using default", column, row_id, type(e).__name__)
+        return default
+
+
+# Fallback for a corrupt JSON column; columns not listed fall back to None.
+_JSON_DEFAULTS = {"keywords": [], "errors": []}
+
+
+def _decode_json_fields(row, fields: tuple[str, ...], row_id=None) -> dict:
+    """Convert a row to a dict, json.loads-ing the given non-empty fields.
+
+    A corrupt field is logged and replaced by its default instead of raising (#931).
+    ``row_id`` is only used in the log message; it falls back to the row's ``id``/``paper_id``.
+    """
     d = dict(row)
+    if row_id is None:
+        row_id = d.get("id", d.get("paper_id"))
     for field in fields:
         if d.get(field):
-            d[field] = json.loads(d[field])
+            d[field] = _safe_json_loads(d[field], field, row_id, _JSON_DEFAULTS.get(field))
     return d
 
 
@@ -459,9 +481,13 @@ def search_fts(
 
     The query is escaped via :func:`escape_fts5_query` before being passed to
     ``MATCH`` so arbitrary user input is treated as literal terms.
+
+    Only chunks of ``indexed`` papers are returned: a failed / pending paper can
+    still own chunks (partial ingest) and must not surface, matching the vector
+    side which drops its Qdrant points (#926).
     """
     match_query = escape_fts5_query(query)
-    conditions: list[str] = ["chunks_fts MATCH ?"]
+    conditions: list[str] = ["chunks_fts MATCH ?", "p.status = 'indexed'"]
     params: list = [match_query]
     if paper_id is not None:
         conditions.append("c.paper_id = ?")
@@ -473,6 +499,7 @@ def search_fts(
         SELECT c.id as chunk_id, c.paper_id, c.chunk_index, c.page_start, c.text, bm25(chunks_fts) as rank
         FROM chunks_fts
         JOIN chunks c ON chunks_fts.rowid = c.id
+        JOIN papers p ON p.id = c.paper_id
         WHERE {" AND ".join(conditions)}
         ORDER BY rank
         LIMIT ?
@@ -495,7 +522,7 @@ def get_summary(conn: sqlite3.Connection, paper_id: int) -> dict | None:
     row = cursor.fetchone()
     if row is None:
         return None
-    return _decode_json_fields(row, ("keywords", "raw_json"))
+    return _decode_json_fields(row, ("keywords", "raw_json"), row_id=paper_id)
 
 
 def list_summaries(
@@ -596,9 +623,10 @@ def upsert_job(conn: sqlite3.Connection, job) -> None:
 
 
 def _job_row(row: sqlite3.Row) -> dict:
+    """Decode a jobs row. Corrupt errors/result JSON falls back to []/None so startup survives (#931)."""
     d = dict(row)
-    d["errors"] = json.loads(d["errors"])
-    d["result"] = json.loads(d["result"]) if d.get("result") else None
+    d["errors"] = _safe_json_loads(d["errors"], "errors", d.get("id"), [])
+    d["result"] = _safe_json_loads(d["result"], "result", d.get("id")) if d.get("result") else None
     return d
 
 
