@@ -12,7 +12,9 @@ import argparse
 import json
 import os
 import sys
+import tomllib
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any, NoReturn
 
 import httpx
@@ -50,6 +52,10 @@ PROFILES: dict[str, dict[str, Any]] = {
     "agent": {"mode": "nugget", "limit": 5, "format": "json"},
     "pipe": {"mode": "nugget", "limit": 3, "format": "text", "max_chars": 3000},
 }
+# A user file (see ``profiles_path``) may override these keys, per key, in ``[agent]`` / ``[pipe]`` or add tables.
+SETTING_KEYS = tuple(BASE_DEFAULTS)
+MODES = ("nugget", "hybrid", "vector", "keyword")
+FORMATS = ("json", "text")
 
 
 class CliError(Exception):
@@ -76,7 +82,7 @@ def _int_at_least(minimum: int) -> Callable[[str], int]:
 
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--format", choices=("json", "text"), help="output format (default: json)")
+    common.add_argument("--format", choices=FORMATS, help="output format (default: json)")
     common.add_argument("--max-chars", type=_int_at_least(1), help="text format only: drop whole lines beyond N chars")
     common.add_argument("--profile", help=f"defaults bundle: {', '.join(PROFILES)} (env: PAPER_PROFILE)")
 
@@ -85,7 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("search", parents=[common], help="search the papers")
     p.add_argument("query")
-    p.add_argument("--mode", choices=("nugget", "hybrid", "vector", "keyword"))
+    p.add_argument("--mode", choices=MODES)
     p.add_argument("--limit", type=_int_at_least(1))
     p.add_argument("--paper-id", type=_int_at_least(1))
     p.set_defaults(request=lambda a, s: search_request(a.query, s["mode"], s["limit"], a.paper_id))
@@ -108,11 +114,56 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def profiles_path() -> Path:
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    base = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".config"  # XDG: relative means unset
+    return base / "paper-kb" / "profiles.toml"
+
+
+def _valid_setting(key: str, value: Any) -> bool:
+    if key in ("limit", "max_chars"):
+        low, high = (1, 100) if key == "limit" else (0, None)
+        return type(value) is int and value >= low and (high is None or value <= high)
+    return value in (MODES if key == "mode" else FORMATS) and isinstance(value, str)
+
+
+def load_user_profiles() -> dict[str, dict[str, Any]]:
+    """The user's profile tables. A missing file is normal (``{}``); anything else wrong exits 2 with fixed text
+    that names the path, table and key but never a value (the file is user input; values could be pasted keys)."""
+    path = profiles_path()
+
+    def bad(reason: str) -> CliError:
+        return CliError(2, f"profiles file {path}: {reason}")
+
+    try:
+        with path.open("rb") as handle:
+            data = tomllib.load(handle)
+    except FileNotFoundError:
+        return {}
+    except tomllib.TOMLDecodeError:
+        raise bad("invalid TOML") from None
+    except (OSError, ValueError):  # unreadable (permissions, a directory) or not UTF-8
+        raise bad("cannot be read") from None
+    for name, table in data.items():
+        if not isinstance(table, dict):
+            raise bad(f"{name!r} is not a table")
+        for key, value in table.items():
+            if key not in SETTING_KEYS:
+                raise bad(f"table {name!r}: unknown key {key!r} (allowed: {', '.join(SETTING_KEYS)})")
+            if not _valid_setting(key, value):
+                raise bad(f"table {name!r}: invalid value for {key}")
+    return data
+
+
 def resolve_settings(args: argparse.Namespace) -> dict[str, Any]:
     name = args.profile or os.environ.get("PAPER_PROFILE") or None
-    if name is not None and name not in PROFILES:
-        raise CliError(2, f"unknown profile (known: {', '.join(PROFILES)})")
-    profile = PROFILES.get(name, {}) if name else {}
+    profiles = PROFILES
+    if name is not None:  # the file is read only when a profile is chosen; a user table updates a bundled one per key
+        user = load_user_profiles()
+        profiles = {n: {**PROFILES.get(n, {}), **user.get(n, {})} for n in (*PROFILES, *user)}
+    if name is not None and name not in profiles:
+        raise CliError(2, f"unknown profile (known: {', '.join(profiles)})")
+    profile = profiles.get(name, {}) if name else {}
     settings = dict(BASE_DEFAULTS)
     for key in settings:
         value = getattr(args, key, None)

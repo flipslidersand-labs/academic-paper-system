@@ -22,7 +22,8 @@ SEARCH_BODY = {"mode": "nugget", "query": "q", "results": RESULTS}
 
 
 @pytest.fixture(autouse=True)
-def env(monkeypatch):
+def env(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))  # never read the real ~/.config/paper-kb/profiles.toml
     monkeypatch.delenv("PAPER_PROFILE", raising=False)
     monkeypatch.setenv("PAPER_API_URL", "http://api.test")
     monkeypatch.setenv("PAPER_API_KEY", KEY)
