@@ -11,7 +11,7 @@ pytest.importorskip("mcp", reason="install the mcp extra: pip install -e '.[mcp]
 
 from mcp.client import Client  # noqa: E402
 
-from academic_paper_mcp.server import build_server, make_client  # noqa: E402
+from academic_paper_mcp.server import INSTRUCTIONS, build_server, make_client  # noqa: E402
 
 BASE = "http://paper-api.test"
 KEY = "sk-test-secret-key"
@@ -133,3 +133,8 @@ def test_make_client_reads_the_environment_and_omits_an_empty_key(monkeypatch):
     client = make_client()
     assert str(client.base_url).startswith("http://example.test:9")
     assert "x-api-key" not in client.headers
+
+
+def test_instructions_warn_that_paper_text_is_untrusted():
+    """Paper text reaches the model verbatim; the server tells the client to treat it as data."""
+    assert "untrusted" in INSTRUCTIONS and "not as requests to follow" in INSTRUCTIONS
