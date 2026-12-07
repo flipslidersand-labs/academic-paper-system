@@ -105,6 +105,16 @@ def _classify_genai_error(exc: genai_errors.APIError) -> ErrorInfo:
     return ErrorInfo("upstream_protocol", 502, "LLM service rejected the request")
 
 
+def _wraps_remote_protocol_error(exc: ResponseHandlingException) -> bool:
+    """True when the exception qdrant-client wrapped is httpx.RemoteProtocolError (#976).
+
+    The wrapped error is in args[0] (send_inner raises ResponseHandlingException(source));
+    __cause__ / __context__ are checked too in case it was chained instead.
+    """
+    candidates = (exc.args[0] if exc.args else None, exc.__cause__, exc.__context__)
+    return any(isinstance(c, httpx.RemoteProtocolError) for c in candidates)
+
+
 def classify_error(exc: Exception, fallback_msg: str = "") -> ErrorInfo:
     """Classify an exception without logging or building an HTTPException (#148, #741).
 
@@ -146,6 +156,10 @@ def classify_error(exc: Exception, fallback_msg: str = "") -> ErrorInfo:
         return ErrorInfo("upstream_protocol", 502, "LLM returned an invalid response")
     if isinstance(exc, EmbeddingResponseError):
         return ErrorInfo("upstream_protocol", 502, "Embedding service returned an invalid response")
+    if isinstance(exc, ResponseHandlingException) and _wraps_remote_protocol_error(exc):
+        # qdrant-client wraps the httpx error; only the server-disconnect case is 503 (#976).
+        # Wrapped NetworkError/timeouts stay 502 as before (#942).
+        return ErrorInfo("upstream_unavailable", 503, "Upstream service unavailable")
     if isinstance(exc, (UnexpectedResponse, ResponseHandlingException)):
         return ErrorInfo("upstream_protocol", 502, "Vector store returned an unexpected response")
     if isinstance(exc, sqlite3.IntegrityError):
