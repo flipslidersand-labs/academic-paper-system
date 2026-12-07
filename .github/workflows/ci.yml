@@ -8,8 +8,10 @@ on:
   # lock-update.yml が GITHUB_TOKEN で作った PR の CI を明示起動するため (#521)
   workflow_dispatch:
 
+# PR は番号で束ねて古い run を取り消す。それ以外 (push / workflow_dispatch) はコミット SHA で分け、
+# 同時実行を許す。同じ group だと待機中は 1 件までで、連続 push の中間コミットの run が置き換わるため (#951)。
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
