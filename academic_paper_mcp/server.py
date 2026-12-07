@@ -13,7 +13,6 @@ Configuration (environment):
 
 from __future__ import annotations
 
-import os
 from typing import Any, Literal
 
 import httpx
@@ -21,8 +20,19 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-DEFAULT_API_URL = "http://localhost:8020"
-REQUEST_TIMEOUT = 60.0  # hybrid / nugget search embeds the query, which can take a while
+from academic_paper_client import (
+    REQUEST_TIMEOUT,
+    Request,
+    classify_exception,
+    classify_status,
+    error_message,
+    list_request,
+    paper_request,
+    resolve_connection,
+    search_request,
+    stats_request,
+    summary_request,
+)
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
@@ -38,36 +48,25 @@ INSTRUCTIONS = (
 
 def make_client(base_url: str | None = None, api_key: str | None = None) -> httpx.AsyncClient:
     """Build the HTTP client from arguments or the environment. The key is sent only as a header."""
-    base_url = base_url or os.environ.get("PAPER_API_URL") or DEFAULT_API_URL
-    api_key = api_key if api_key is not None else os.environ.get("PAPER_API_KEY", "")
-    headers = {"X-API-Key": api_key} if api_key else {}
+    base_url, headers = resolve_connection(base_url, api_key)
     # trust_env=False: do not route requests for the API (often an internal host) through a proxy.
     return httpx.AsyncClient(base_url=base_url, headers=headers, timeout=REQUEST_TIMEOUT, trust_env=False)
 
 
-async def _get(client: httpx.AsyncClient, path: str, *, what: str, params: dict[str, Any] | None = None) -> Any:
-    """GET ``path`` and return the JSON body, or raise a ToolError with a short, actionable message.
+async def _get(client: httpx.AsyncClient, request: Request, *, what: str) -> Any:
+    """GET request and return the JSON body, or raise a ToolError with a short, actionable message.
 
     Messages never include the API key, the response body or the exception text, so nothing
-    sensitive from either side reaches the model.
+    sensitive from either side reaches the model. Classification and wording live in
+    academic_paper_client; only the ToolError conversion is MCP-specific.
     """
     try:
-        response = await client.get(path, params=params)
-    except httpx.TimeoutException:
-        raise ToolError(f"{what}: the paper API did not answer in time") from None
-    except httpx.HTTPError:
-        raise ToolError(f"{what}: cannot reach the paper API (check PAPER_API_URL and that it is running)") from None
-    status = response.status_code
-    if status == 401:
-        raise ToolError(f"{what}: the API key is missing or invalid (set PAPER_API_KEY)")
-    if status == 403:
-        raise ToolError(f"{what}: the API key lacks the read scope")
-    if status == 404:
-        raise ToolError(f"{what}: not found")
-    if status == 422:
-        raise ToolError(f"{what}: the API rejected the arguments")
-    if status >= 400:
-        raise ToolError(f"{what}: the paper API failed (HTTP {status})")
+        response = await client.get(request.path, params=request.params)
+    except httpx.HTTPError as exc:
+        raise ToolError(error_message(what, classify_exception(exc))) from None
+    kind = classify_status(response.status_code)
+    if kind is not None:
+        raise ToolError(error_message(what, kind, response.status_code))
     return response.json()
 
 
@@ -89,15 +88,12 @@ def build_server(client: httpx.AsyncClient | None = None) -> MCPServer:
         keyword (BM25) and vector search and returns a 200-character snippet; 'vector' and 'keyword'
         use one method each. limit is 1-100. paper_id restricts the search to one paper.
         """
-        params: dict[str, Any] = {"q": query, "mode": mode, "limit": limit}
-        if paper_id is not None:
-            params["paper_id"] = paper_id
-        return await _get(http, "/search", what="search_papers", params=params)
+        return await _get(http, search_request(query, mode, limit, paper_id), what="search_papers")
 
     @server.tool(annotations=_READ_ONLY)
     async def get_paper(paper_id: int) -> Any:
         """Get one paper's metadata (title, authors, categories, published date, status)."""
-        return await _get(http, f"/papers/{paper_id}", what="get_paper")
+        return await _get(http, paper_request(paper_id), what="get_paper")
 
     @server.tool(annotations=_READ_ONLY)
     async def get_summary(paper_id: int) -> Any:
@@ -105,7 +101,7 @@ def build_server(client: httpx.AsyncClient | None = None) -> MCPServer:
 
         Fails with 'not found' when the paper has no summary yet; this tool never generates one.
         """
-        return await _get(http, f"/papers/{paper_id}/summary", what="get_summary")
+        return await _get(http, summary_request(paper_id), what="get_summary")
 
     @server.tool(annotations=_READ_ONLY)
     async def list_papers(
@@ -119,16 +115,11 @@ def build_server(client: httpx.AsyncClient | None = None) -> MCPServer:
 
         sort: 'ingested_at' is newest first; 'score' is highest relevance first. limit is 1-100.
         """
-        params: dict[str, Any] = {"limit": limit, "offset": offset, "sort": sort}
-        if author:
-            params["author"] = author
-        if category:
-            params["category"] = category
-        return await _get(http, "/papers", what="list_papers", params=params)
+        return await _get(http, list_request(limit, offset, author, category, sort), what="list_papers")
 
     @server.tool(annotations=_READ_ONLY)
     async def library_stats() -> Any:
         """Counts for the knowledge base: papers, chunks and vector points."""
-        return await _get(http, "/stats", what="library_stats")
+        return await _get(http, stats_request(), what="library_stats")
 
     return server
