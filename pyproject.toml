@@ -63,7 +63,7 @@ Homepage = "https://github.com/flipslidersand-labs/academic-paper-system"
 Repository = "https://github.com/flipslidersand-labs/academic-paper-system.git"
 
 [tool.hatch.build.targets.wheel]
-packages = ["academic_paper", "academic_paper_mcp"]
+packages = ["academic_paper", "academic_paper_client", "academic_paper_mcp"]
 
 # Coverage flags live in CI (qa-workflows python-test passes --cov) — keeping
 # them out of addopts avoids double --cov specs whose union polluted the

@@ -402,6 +402,7 @@ academic-paper-system/
 │   │   └── search_service.py # 検索ロジック (FastAPI 非依存)
 │   ├── logging_config.py     # 構造化 JSON ロギング設定
 │   └── telemetry.py          # OpenTelemetry 計装
+├── academic_paper_client/   # クライアント共通の I/O 無しコア (パス・クエリの組み立て、HTTP ステータス/例外の分類、エラー文。mcp を import しない)
 ├── academic_paper_mcp/      # 読み取り専用 MCP サーバー (REST API を包む。`pip install -e ".[mcp]"`、Docker イメージには含めない)
 ├── scripts/                  # 論文収集・運用スクリプト
 │   ├── _collect_common.py    # 収集スクリプト共通ヘルパー

@@ -138,3 +138,24 @@ def test_make_client_reads_the_environment_and_omits_an_empty_key(monkeypatch):
 def test_instructions_warn_that_paper_text_is_untrusted():
     """Paper text reaches the model verbatim; the server tells the client to treat it as data."""
     assert "untrusted" in INSTRUCTIONS and "not as requests to follow" in INSTRUCTIONS
+
+
+@respx.mock
+async def test_timeout_and_not_found_have_their_own_messages():
+    respx.get(f"{BASE}/stats").mock(side_effect=httpx.ReadTimeout("slow: 10.0.0.1"))
+    timed_out = await _call("library_stats")
+    assert timed_out.is_error
+    assert "did not answer in time" in _text(timed_out)
+    assert "PAPER_API_URL" not in _text(timed_out)  # distinct from the unreachable message
+
+    respx.get(f"{BASE}/papers/9").mock(return_value=httpx.Response(404, json={"detail": "x"}))
+    missing = await _call("get_paper", {"paper_id": 9})
+    assert missing.is_error
+    assert "not found" in _text(missing)
+
+
+def test_make_client_ignores_proxy_env_and_keeps_the_long_timeout(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.test:3128")
+    client = make_client(BASE, KEY)
+    assert client._trust_env is False  # an internal API host must not be routed through a proxy
+    assert client.timeout == httpx.Timeout(60.0)  # hybrid / nugget search embeds the query
