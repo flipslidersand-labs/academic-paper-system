@@ -13,7 +13,7 @@ import json
 import os
 import sys
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx
 
@@ -58,14 +58,17 @@ class CliError(Exception):
         self.code = code
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        # argparse echoes the offending value (e.g. "unrecognized arguments: --api-key=..."): print fixed text
+        self.exit(2, f"{self.prog}: invalid arguments (see --help)\n")
+
+
 def _int_at_least(minimum: int) -> Callable[[str], int]:
     def parse(text: str) -> int:
-        try:
-            value = int(text)
-        except ValueError:
-            value = minimum - 1
+        value = int(text)  # argparse turns ValueError into a usage error
         if value < minimum:
-            raise argparse.ArgumentTypeError(f"expected an integer >= {minimum}")
+            raise ValueError(minimum)
         return value
 
     return parse
@@ -77,10 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--max-chars", type=_int_at_least(1), help="text format only: drop whole lines beyond N chars")
     common.add_argument("--profile", help=f"defaults bundle: {', '.join(PROFILES)} (env: PAPER_PROFILE)")
 
-    parser = argparse.ArgumentParser(
-        prog="paper-kb",
-        description="Read-only client for the paper API. Set PAPER_API_URL and PAPER_API_KEY in the environment.",
-    )
+    parser = _Parser(prog="paper-kb", description="Read-only paper API client (env: PAPER_API_URL, PAPER_API_KEY)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("search", parents=[common], help="search the papers")
@@ -111,7 +111,7 @@ def build_parser() -> argparse.ArgumentParser:
 def resolve_settings(args: argparse.Namespace) -> dict[str, Any]:
     name = args.profile or os.environ.get("PAPER_PROFILE") or None
     if name is not None and name not in PROFILES:
-        raise CliError(2, f"unknown profile {name!r} (known: {', '.join(PROFILES)})")
+        raise CliError(2, f"unknown profile (known: {', '.join(PROFILES)})")
     profile = PROFILES.get(name, {}) if name else {}
     settings = dict(BASE_DEFAULTS)
     for key in settings:
@@ -139,35 +139,39 @@ def fetch(request: Request, what: str, transport: httpx.BaseTransport | None) ->
         raise CliError(1, f"{what}: the paper API returned an unreadable response") from None
 
 
-def _one_line(value: Any) -> str:
-    return " ".join(value.split()) if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+def _line(*parts: Any) -> str:
+    """Join ``parts`` into one line. Paper text is external: non-printable characters (ESC, NUL, newlines, format
+    characters, odd spaces) become spaces, so it cannot inject terminal escapes or break one-line-per-item."""
+    text = "".join(p if isinstance(p, str) else json.dumps(p, ensure_ascii=False) for p in parts)
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
 
 
 def text_lines(command: str, body: Any) -> list[str]:
     """``[paper_id p.page] text`` per search result; ``key: value`` per field for everything else."""
     if command == "search":
-        lines = []
-        for row in body["results"]:
-            page = row.get("page_start")
-            lines.append(f"[{row['paper_id']}{'' if page is None else f' p.{page}'}] {_one_line(row['snippet'])}")
-        return lines
+        return [
+            _line(
+                "[", r["paper_id"], "" if r.get("page_start") is None else f" p.{r['page_start']}", "] ", r["snippet"]
+            )
+            for r in body["results"]
+        ]
     lines = []
     for key, value in (body if isinstance(body, dict) else {"value": body}).items():
         if isinstance(value, list) and value:
-            lines.extend(f"{key}[{i}]: {_one_line(item)}" for i, item in enumerate(value))
+            lines.extend(_line(f"{key}[{i}]: ", item) for i, item in enumerate(value))
         else:
-            lines.append(f"{key}: {_one_line(value)}")
+            lines.append(_line(f"{key}: ", value))
     return lines
 
 
 def fit(lines: list[str], max_chars: int | None) -> list[str]:
-    """Keep leading lines while their total length (newlines included) stays within ``max_chars``."""
+    """Keep leading lines within ``max_chars`` (newlines included); the first line is always kept whole."""
     if max_chars is None:
         return lines
     kept, used = [], 0
     for line in lines:
         used += len(line) + 1
-        if used > max_chars:
+        if used > max_chars and kept:
             break
         kept.append(line)
     return kept

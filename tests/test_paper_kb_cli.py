@@ -52,26 +52,22 @@ def test_http_status_maps_to_exit_code_without_leaking(status, code, capsys, see
     assert KEY not in err + out and BODY_SECRET not in err + out
 
 
-@pytest.mark.parametrize("exc", [httpx.ConnectError(f"boom {KEY}"), httpx.ReadTimeout(f"slow {KEY}")])
-def test_unreachable_and_timeout_exit_5(exc, capsys, seen):
+@pytest.mark.parametrize(
+    ("exc", "code"),
+    [(httpx.ConnectError(f"boom {KEY}"), 5), (httpx.ReadTimeout(f"boom {KEY}"), 5), (RuntimeError(f"boom {KEY}"), 1)],
+)
+def test_transport_failures_exit_code_without_leaking(exc, code, capsys, seen):
     def boom(request):
         raise exc
 
     got, out, err = run(["stats"], capsys, seen, handler=boom)
-    assert (got, out) == (5, "")
-    assert KEY not in err and "boom" not in err and "slow" not in err
+    assert (got, out) == (code, "")
+    assert err.strip() and KEY not in err and "boom" not in err and "Traceback" not in err
 
 
-def test_unexpected_failures_exit_1_without_traceback(capsys, seen):
-    def broken(request):
-        raise RuntimeError(f"internal {KEY}")
-
-    got, out, err = run(["stats"], capsys, seen, handler=broken)
-    assert (got, out) == (1, "")
-    assert "Traceback" not in err and KEY not in err and "internal" not in err
+def test_unreadable_200_exits_1_without_the_body(capsys, seen):
     got, out, err = run(["stats"], capsys, seen, handler=lambda r: httpx.Response(200, text=f"not json {BODY_SECRET}"))
-    assert (got, out) == (1, "")
-    assert BODY_SECRET not in err
+    assert (got, out) == (1, "") and BODY_SECRET not in err
 
 
 @pytest.mark.parametrize(
@@ -86,12 +82,16 @@ def test_unexpected_failures_exit_1_without_traceback(capsys, seen):
         ["search", "q", "--max-chars", "-1"],
         ["list", "--sort", "newest"],
         ["stats", "--profile", "nope"],
-        ["stats", "--api-key", "x"],  # the key is never taken from arguments
+        # the key is never taken from arguments, and argparse must not echo the value back
+        ["stats", "--api-key=SECRET"],
+        ["stats", "--api-key", "SECRET"],
+        ["search", "q", "--format", "SECRET"],
     ],
 )
 def test_bad_arguments_exit_2_without_calling_the_api(argv, capsys, seen):
-    got, out, _ = run(argv, capsys, seen, json_body={})
+    got, out, err = run(argv, capsys, seen, json_body={})
     assert (got, out, seen) == (2, "", [])
+    assert "SECRET" not in err and err.strip()
 
 
 def test_requests_are_get_only_and_carry_the_key_header(capsys, seen):
@@ -111,25 +111,25 @@ def test_requests_are_get_only_and_carry_the_key_header(capsys, seen):
     assert dict(seen[0].url.params) == {"limit": "4", "offset": "8", "sort": "score", "author": "Ng", "category": "c"}
 
 
-def test_search_defaults_and_json_output(capsys, seen):
+def test_search_defaults_json_and_text_output(capsys, seen):
     got, out, err = run(["search", "q"], capsys, seen, json_body=SEARCH_BODY)
     assert (got, err) == (0, "")
     assert json.loads(out) == SEARCH_BODY
     assert dict(seen[0].url.params) == {"q": "q", "mode": "nugget", "limit": "5"}
-
-
-def test_text_search_is_one_line_per_result(capsys, seen):
     got, out, err = run(["search", "q", "--format", "text"], capsys, seen, json_body=SEARCH_BODY)
     assert (got, err) == (0, "")
     assert out == "[3 p.12] alpha beta.\n[4] line one line two\n"
-
-
-def test_text_for_other_commands_is_key_value_lines(capsys, seen):
-    _, out, _ = run(["stats", "--format", "text"], capsys, seen, json_body={"papers": 2, "title": "a\nb"})
-    assert out == "papers: 2\ntitle: a b\n"
-    body = {"total": 1, "papers": [{"id": 1, "title": "T"}]}
+    body = {"total": 1, "papers": [{"id": 1, "title": "T"}]}  # other commands: key: value lines
     _, out, _ = run(["list", "--format", "text"], capsys, seen, json_body=body)
     assert out == 'total: 1\npapers[0]: {"id": 1, "title": "T"}\n'
+
+
+def test_text_output_never_carries_control_characters(capsys, seen):
+    evil = "a\x1b[31mb\x1b]0;x\x07c\x00d\u00a0e\u200bf\r\ng"
+    rows = {"results": [{"paper_id": "1\n2", "page_start": "\x1b", "snippet": evil}]}
+    for argv, body in ((["search", "q"], rows), (["stats"], {"k\n1": evil})):
+        out = run([*argv, "--format", "text"], capsys, seen, json_body=body)[1]
+        assert out.count("\n") == 1 and all(c.isprintable() for c in out[:-1]), repr(out)
 
 
 def _long_results():
@@ -148,8 +148,8 @@ def test_max_chars_cuts_whole_results_and_reports_on_stderr(capsys, seen):
     assert out.count("\n") == 2 and all(row.endswith("x" * 1000) for row in out.splitlines())
     assert "3" in err and KEY not in err
     assert cut(2 * line - 1)[1].count("\n") == 1
-    got, out, err = cut(10)
-    assert (got, out) == (0, "") and err.strip()
+    got, out, err = cut(10)  # the first result is always printed whole
+    assert (got, out.count("\n")) == (0, 1) and "4 of 5" in err
     got, out, _ = cut(10, "json")
     assert len(json.loads(out)["results"]) == 5  # the budget applies to text output only
 
@@ -162,8 +162,6 @@ def test_profiles_and_precedence(capsys, seen, monkeypatch):
         _, out, _ = run(["search", "q", *argv], capsys, seen, json_body=body)
         return out, dict(seen[0].url.params)
 
-    out, params = search()  # base defaults
-    assert (params["mode"], params["limit"], out.startswith("{")) == ("nugget", "5", True)
     out, params = search("--profile", "agent")
     assert (params["mode"], params["limit"], out.startswith("{")) == ("nugget", "5", True)
     out, params = search("--profile", "pipe")  # text, limit 3, max_chars 3000 -> 2 of 5 lines fit
