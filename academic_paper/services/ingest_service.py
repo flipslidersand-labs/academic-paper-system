@@ -278,6 +278,126 @@ async def mark_paper_failed(paper_id: int) -> None:
         logger.error("Failed to mark paper_id=%s as failed (job status still updated)", paper_id, exc_info=True)
 
 
+async def _compensate_failed_ingest(vector_store: QdrantStore, paper_id: int) -> None:
+    await mark_paper_failed(paper_id)
+    await compensate_qdrant(vector_store, paper_id)
+
+
+_compensation_tasks: set[asyncio.Future] = set()
+
+
+async def _shielded_compensate(vector_store: QdrantStore, paper_id: int) -> None:
+    """Run compensation in a task that survives caller cancellation; keep a ref so it isn't GC'd."""
+    task = asyncio.ensure_future(_compensate_failed_ingest(vector_store, paper_id))
+    _compensation_tasks.add(task)
+    task.add_done_callback(_compensation_tasks.discard)
+    await asyncio.shield(task)
+
+
+async def _compensate_after_cancel(vector_store: QdrantStore, paper_id: int) -> None:
+    """Compensate shielded while handling a CancelledError; the caller re-raises the original cancel.
+
+    A second cancel during compensation propagates (compensation keeps running in the background);
+    any other compensation failure is logged so it never replaces the cancel.
+    """
+    try:
+        await _shielded_compensate(vector_store, paper_id)
+    except asyncio.CancelledError:
+        logger.warning("Second cancel during compensation; continuing in background paper_id=%s", paper_id)
+        raise
+    except Exception:
+        logger.error("Cancel compensation failed for paper_id=%s", paper_id, exc_info=True)
+
+
+async def ingest_and_wait(
+    tmp_path: str,
+    paper_id: int,
+    file_hash: str,
+    file_name: str,
+    *,
+    embedder: EmbedderClient,
+    vector_store: QdrantStore,
+) -> int:
+    """Run the pipeline in the caller's task and return the chunk count (wait=true).
+
+    On failure the paper is failed and Qdrant compensated, then the original error is re-raised for the
+    caller to map to a status code. On cancel the same compensation runs shielded (#852) and the cancel
+    is re-raised, except ``CancelledAfterIndexed``: the DB write already committed, so compensating
+    would strand chunks/FTS without vectors under a failed paper (#925).
+    """
+    try:
+        return await ingest_pipeline(
+            tmp_path, paper_id, file_hash, file_name, embedder=embedder, vector_store=vector_store
+        )
+    except CancelledAfterIndexed:
+        logger.warning("Synchronous ingest cancelled after indexed; keeping paper_id=%s", paper_id)
+        raise
+    except asyncio.CancelledError:
+        # Client disconnect / timeout: CancelledError is a BaseException, so without this the paper
+        # stays 'pending' and re-uploads 409 until restart (#852). Compensate shielded, then re-raise.
+        logger.warning("Synchronous ingest cancelled for paper_id=%s", paper_id)
+        await _compensate_after_cancel(vector_store, paper_id)
+        raise  # re-raise the original CancelledError, not the compensation failure
+    except Exception:
+        logger.exception("Synchronous ingest failed for paper_id=%s", paper_id)
+        # ingest_pipeline already compensates Qdrant on save_chunks failure;
+        # compensate here for embed/upsert errors that leave no Qdrant data.
+        await _compensate_failed_ingest(vector_store, paper_id)
+        raise
+
+
+async def start_background_ingest(
+    tmp_path: str,
+    paper_id: int,
+    file_hash: str,
+    file_name: str,
+    *,
+    embedder: EmbedderClient,
+    vector_store: QdrantStore,
+    job_store: JobStore,
+    active: set | None,
+) -> Job:
+    """Create the job and the background task for an already-registered paper (wait=false).
+
+    Returns the job once the task owns the paper and ``tmp_path`` (the caller must then not unlink it).
+    If nothing owns the paper yet (error or cancel before the task exists) the paper is failed and the
+    error re-raised, so no pending orphan is left to 409 re-uploads (#719, #930).
+    """
+    try:
+        job = await job_store.create(kind="ingest")
+        task = asyncio.create_task(
+            run_ingest(
+                job.id,
+                tmp_path,
+                paper_id,
+                file_hash,
+                file_name,
+                embedder=embedder,
+                vector_store=vector_store,
+                job_store=job_store,
+            )
+        )
+    except asyncio.CancelledError:
+        # Cancelled (shutdown / timeout) before a background task owns the paper: CancelledError is a
+        # BaseException, so `except Exception` below would skip it and leave a pending orphan (#930).
+        # (A cancel during `await to_thread(register_paper)` is not covered: the thread still commits
+        # the row and the caller never gets paper_id; _cleanup_orphaned_ingests fixes it on restart.)
+        logger.warning("Async ingest cancelled before task creation for paper_id=%s", paper_id)
+        await _compensate_after_cancel(vector_store, paper_id)
+        raise  # re-raise the original CancelledError, not the compensation failure
+    except Exception:
+        # No background task owns the paper: don't leave a pending orphan that 409s re-uploads (#719).
+        await mark_paper_failed(paper_id)
+        raise
+    # A task cancelled before its first step (shutdown) never enters run_ingest's try/finally,
+    # so also unlink when the task completes (#454).
+    task.add_done_callback(lambda _t, p=tmp_path: unlink_quiet(p))
+    if active is not None:
+        active.add(task)
+        task.add_done_callback(active.discard)
+    return job
+
+
 def unlink_quiet(path: str) -> None:
     try:
         os.unlink(path)
