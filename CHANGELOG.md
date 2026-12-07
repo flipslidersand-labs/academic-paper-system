@@ -21,7 +21,7 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - Scoring and portfolio: relevance score (freshness plus category match), score endpoints, author/category filters and a summaries list endpoint, and a static portfolio site generator with a weekly publish workflow.
 - Automated collection: arXiv, PubMed, OpenAlex and Semantic Scholar collector scripts with date-range options, shared helpers, a daily collection workflow with bulk summarization and notifications, and a scheduled-workflow watchdog.
 - Web UI: an Alpine.js paper browser with hybrid search, sending `X-API-Key` on all API calls, with pinned assets (SRI) and bundled CSS.
-- Authentication: `X-API-Key` auth, per-endpoint scopes via `require_scope`, multiple keys for rotation (`API_KEYS`), and an ingest-only `INGEST_API_KEY`.
+- Authentication: `X-API-Key` auth, per-endpoint scopes via `require_scope`, multiple keys for rotation (`API_KEYS`), an ingest-only `INGEST_API_KEY`, and a read-only `READ_API_KEY` (search, list and summary GETs only) for clients that never write.
 - Observability: OpenTelemetry instrumentation, structured JSON logging (`LOG_FORMAT`, `LOG_LEVEL`), a Prometheus `/metrics` endpoint, a startup health probe, and `GET /health` and `GET /stats`.
 - Deployment: multi-stage Dockerfile with a healthcheck and a non-root user, Docker Compose with Qdrant (API-key auth, pinned image digest), and hash-pinned lock files for runtime and development dependencies with an update script.
 - Configuration: a cached `get_settings()` with numeric constraints and placeholder validation, and a documented `.env.example`.

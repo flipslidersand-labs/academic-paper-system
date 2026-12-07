@@ -63,6 +63,17 @@ def test_insufficient_scope_403(c):
         assert c.get("/any", headers=_h("k")).status_code == 200
 
 
+def test_resolve_scopes_read_key_gets_read_only():
+    assert resolve_scopes("r", ["k"], (), ["r"]) == frozenset({Scope.READ})
+    assert resolve_scopes("k", ["k"], (), ["r"]) == ALL_SCOPES
+    assert resolve_scopes("x", ["k"], (), ["r"]) is None
+
+
+def test_resolve_scopes_widest_wins_when_key_is_shared():
+    assert resolve_scopes("same", ["same"], (), ["same"]) == ALL_SCOPES
+    assert resolve_scopes("same", [], ["same"], ["same"]) == frozenset({Scope.INGEST})
+
+
 def test_non_ascii_header_401_not_500(c):
     with patch.object(get_settings(), "api_key", "k"), patch.object(get_settings(), "api_keys", ""):
         r = c.get("/read", headers={b"x-api-key": "caf\xe9".encode("latin-1")})
