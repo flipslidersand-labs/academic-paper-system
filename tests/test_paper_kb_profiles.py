@@ -5,7 +5,7 @@ import pytest
 
 from academic_paper_cli import main
 
-KEY = "sk-test-SECRET-key-123"
+KEY = "sk-test-SECRET-key-123"  # gitleaks:allow (test dummy)
 BODY = {"results": [{"paper_id": i, "page_start": 1, "snippet": "x" * 1000} for i in range(1, 6)]}
 
 
