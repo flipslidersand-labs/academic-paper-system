@@ -10,7 +10,6 @@ import logging
 import os
 import re
 import tempfile
-import time
 from collections.abc import Callable
 
 from academic_paper.chunker import chunk_pages
@@ -314,15 +313,14 @@ async def run_ingest(
         try:
             # running 化の persist もここで包む: 失敗しても except で paper/job を
             # 終端状態にし、paper が pending・job が running のまま固着しない (#725)。
-            job.status = "running"
-            job.total = 1
+            job.start(1)
             await job_store.persist(job)
             chunks = await ingest_pipeline(
                 tmp_path, paper_id, file_hash, file_name, embedder=embedder, vector_store=vector_store
             )
             job.result = {"paper_id": paper_id, "file_name": file_name, "chunks": chunks, "status": "indexed"}
             job.processed = 1
-            job.status = "done"
+            job.finish_ok()
         except Exception as e:
             logger.exception("Background ingest failed for paper_id=%s", paper_id)
             # mark_paper_failed never raises (#421): it swallows and logs its own
@@ -330,12 +328,9 @@ async def run_ingest(
             # being skipped by an exception from the paper-status write.
             # Terminalize the job before the compensation awaits so a cancel (or failure)
             # during compensation still leaves a failed job with the reason (#872).
-            job.failed = 1
-            job.errors.append(f"paper_id={paper_id}: {_safe_error_message(e)}")
-            job.status = "failed"
-            # status と同時に finished_at を入れる: 補償の await 中に GET /jobs が来ても、
-            # failed かつ finished_at=None の中間状態を見せない(finally は後から上書きしない)。
-            job.finished_at = time.time()
+            # finish_failed は status と同時に finished_at を入れる: 補償の await 中に GET /jobs が
+            # 来ても、failed かつ finished_at=None の中間状態を見せない。
+            job.finish_failed(f"paper_id={paper_id}: {_safe_error_message(e)}")
             await mark_paper_failed(paper_id)
             # Upsert may have partially succeeded (batched); remove leftover vectors
             # so a failed paper is not returned by vector search (#471).
@@ -347,19 +342,15 @@ async def run_ingest(
             # state is left to ingest_pipeline's shielded write / startup cleanup so we
             # don't double-compensate.
             logger.warning("Background ingest cancelled for paper_id=%s job=%s", paper_id, job_id)
-            job.failed = 1
             # The write may have committed just before the cancel surfaced (#878): the
             # paper is then 'indexed' while the job is 'failed'. Say so in the error
             # (the job stays failed; the API shape is unchanged).
             note = ""
             if isinstance(exc, CancelledAfterIndexed):
                 note = " (paper is indexed: DB write completed before cancellation)"
-            job.errors.append(f"paper_id={paper_id}: cancelled{note}")
-            job.status = "failed"
+            job.finish_failed(f"paper_id={paper_id}: cancelled{note}")
             raise
         finally:
-            if job.finished_at is None:
-                job.finished_at = time.time()
             try:
                 await _persist_shielded(job_store, job)
             except Exception:
