@@ -283,10 +283,12 @@ def test_download_pdf_cleanup_on_exception():
 # ---------------------------------------------------------------------------
 
 
-def _fake_redirect_resp(location: str):
+def _fake_redirect_resp(location: str | None):
+    """A 3xx response; ``location=None`` omits the Location header entirely."""
+
     class _FakeRedirectResp:
         is_redirect = True
-        headers = {"location": location}
+        headers = {} if location is None else {"location": location}
 
         def raise_for_status(self):
             pass
@@ -355,6 +357,44 @@ def test_download_pdf_follows_safe_redirect_to_final_pdf():
     with download_pdf(_FakeClient(), "http://example.com/redirect") as path:
         assert Path(path).read_bytes() == b"%PDF-final"
     assert calls == ["http://example.com/redirect", "http://example.org/final.pdf"]
+
+
+def test_download_pdf_rejects_redirect_without_location(tmp_path, monkeypatch):
+    """A 3xx with no Location header is rejected, not followed, and leaves no temp file."""
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    calls = []
+
+    class _FakeClient:
+        trust_env = False
+
+        def stream(self, method, url, **kwargs):
+            calls.append(url)
+            return _fake_redirect_resp(None)
+
+    with pytest.raises(ValueError, match="missing Location"):
+        with download_pdf(_FakeClient(), "http://example.com/redirect") as _:
+            pytest.fail("download_pdf must not yield a path for a Location-less redirect")
+    assert calls == ["http://example.com/redirect"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_download_pdf_rejects_redirect_with_empty_location(tmp_path, monkeypatch):
+    """A 3xx with an empty ``Location:`` value is rejected the same way as a missing one."""
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    calls = []
+
+    class _FakeClient:
+        trust_env = False
+
+        def stream(self, method, url, **kwargs):
+            calls.append(url)
+            return _fake_redirect_resp("")
+
+    with pytest.raises(ValueError, match="missing Location"):
+        with download_pdf(_FakeClient(), "http://example.com/redirect") as _:
+            pytest.fail("download_pdf must not yield a path for an empty-Location redirect")
+    assert calls == ["http://example.com/redirect"]
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_download_pdf_raises_on_too_many_redirects():
