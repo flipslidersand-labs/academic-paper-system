@@ -364,7 +364,8 @@ def list_papers_filtered(
               unscored papers last).
 
     Returns:
-        (total, papers) where total is the unfiltered count.
+        (total, papers) where total is the number of papers matching the
+        filters (before limit/offset), not the count of all papers.
     """
     cursor = conn.cursor()
     conditions: list[str] = []
