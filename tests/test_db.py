@@ -576,3 +576,19 @@ def test_init_db_upgrades_legacy_papers_table_and_keeps_rows(tmp_path):
     conn.close()
     assert {"categories", "published_date"} <= cols
     assert (row["file_name"], row["categories"], row["published_date"]) == ("old.pdf", None, None)
+
+
+def test_commit_false_defers_chunks_and_status_until_caller_commits(temp_db):
+    """commit=False writes stay invisible to other connections until the caller commits (#927)."""
+    from academic_paper.db import db_connection, get_paper, save_chunks, save_paper, update_paper_status
+
+    chunk = {"text": "t", "chunk_index": 0, "page_start": 1, "page_end": 1, "token_count": 1, "qdrant_id": "q"}
+    with db_connection(temp_db) as writer, db_connection(temp_db) as reader:
+        paper_id = save_paper(writer, "a.pdf", "h-defer", title="A")
+        save_chunks(writer, paper_id, [chunk], commit=False)
+        update_paper_status(writer, paper_id, "indexed", commit=False)
+        assert reader.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] == 0
+        assert get_paper(reader, paper_id)["status"] != "indexed"
+        writer.commit()
+        assert reader.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] == 1
+        assert get_paper(reader, paper_id)["status"] == "indexed"

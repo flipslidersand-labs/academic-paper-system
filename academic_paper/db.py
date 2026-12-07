@@ -248,11 +248,13 @@ def save_paper(
     return cursor.lastrowid
 
 
-def update_paper_status(conn: sqlite3.Connection, paper_id: int, status: str) -> None:
-    """Update paper status."""
+@_rollback_on_error
+def update_paper_status(conn: sqlite3.Connection, paper_id: int, status: str, *, commit: bool = True) -> None:
+    """Update paper status. commit=False leaves the transaction open for the caller to commit (#927)."""
     cursor = conn.cursor()
     cursor.execute("UPDATE papers SET status = ? WHERE id = ?", (status, paper_id))
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def delete_paper(conn: sqlite3.Connection, paper_id: int) -> None:
@@ -281,8 +283,8 @@ def update_paper_score(conn: sqlite3.Connection, paper_id: int, score: float) ->
 
 
 @_rollback_on_error
-def save_chunks(conn: sqlite3.Connection, paper_id: int, chunks: list[dict]) -> None:
-    """Save chunks to database and FTS5 index."""
+def save_chunks(conn: sqlite3.Connection, paper_id: int, chunks: list[dict], *, commit: bool = True) -> None:
+    """Save chunks to database and FTS5 index. commit=False leaves the transaction open (#927)."""
     cursor = conn.cursor()
     for chunk in chunks:
         cursor.execute(
@@ -302,7 +304,8 @@ def save_chunks(conn: sqlite3.Connection, paper_id: int, chunks: list[dict]) -> 
         )
         chunk_id = cursor.lastrowid
         cursor.execute("INSERT INTO chunks_fts(rowid, text) VALUES (?, ?)", (chunk_id, chunk["text"]))
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def _safe_json_loads(raw, column: str, row_id, default=None):
