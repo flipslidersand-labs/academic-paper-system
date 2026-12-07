@@ -197,7 +197,7 @@ Claude Code・Codex・ローカル LLM・スクリプトから、検索と保存
 ### 5.1 前提
 
 - API が動いていて、クライアントから届くこと(2 章)。
-- **渡すキーは全権です。** 読み取り専用のキーは、現状ありません(`API_KEY` / `API_KEYS` は全スコープ)。クライアントが GET しか呼ばなくても、キーが漏れれば書き込み系も呼ばれます。信頼できるマシンだけで使い、キーは環境変数で渡して、設定ファイルやリポジトリに実値を置かないでください。
+- **渡すキーは全権です。** 読み取り専用のキーは、現状ありません(`API_KEY` / `API_KEYS` は全スコープ)。クライアントが GET しか呼ばなくても、キーが漏れれば書き込み系も呼ばれます。信頼できるマシンだけで使い、`paper-kb` にはキーを環境変数で渡し、リポジトリに実値を置かないでください。MCP の登録では、登録コマンドに渡した実値がクライアント側の設定ファイルに保存されます(5.3・5.4)。
 - 接続先とキーは環境変数 `PAPER_API_URL`(既定は MCP が `http://localhost:8020`)と `PAPER_API_KEY` だけで渡します。`paper-kb` はキーを引数で受けません。`AUTH_DISABLED=true` のサーバーなら、キーは空でよい(この組み合わせは未検証)。
 - `pip install -e ".[mcp]"` で MCP の依存が入ります。`paper-kb` は `httpx` だけで動きます。
 
@@ -217,7 +217,10 @@ paper-kb search "lantern" --mode keyword [--limit N] [--paper-id N]
 
 - 標準出力は結果だけ、診断は標準エラーです。`--format json`(既定)は 1 行の JSON。`--format text` の `search` は `[paper_id p.ページ] 本文` を 1 行 1 件で出します。`--max-chars N`(text のみ。件数単位で切る)は、今回の実接続では未実行です。
 - `search` の `--mode` は `nugget`(既定)・`hybrid`・`vector`・`keyword` です。**`keyword` だけが embedding-svc と Qdrant なしで動きます。** 他は embedding が要ります。
-- プロファイル(`--profile` または `PAPER_PROFILE`)は既定値の束です。優先順位は、引数、環境変数、プロファイルの順です。
+- プロファイルは既定値の束で、`--profile` で選びます(無ければ環境変数 `PAPER_PROFILE`)。環境変数は**プロファイルを選ぶだけ**で、`mode` や `limit` を上書きする環境変数はありません。優先順位は、引数、プロファイル、土台の既定の順です。
+- `--max-chars` で切るときも、先頭の 1 行(1 件)は必ず残します。省いた分は、標準エラーに行数が出ます(`fit` のコードで確認。実行は未検証)。
+- プロファイルの `limit` は `search` にだけ効きます。`list` の既定は、プロファイルに関係なく 20 です。
+- 知らないプロファイル名は、終了コード 2 です(`unknown profile (known: agent, pipe)`。確認済み)。
 
 | プロファイル | 既定 |
 | --- | --- |
@@ -261,7 +264,7 @@ claude mcp add academic-papers \
   -- /path/to/.venv/bin/python -m academic_paper_mcp
 ```
 
-`/path/to/.venv/bin/python` は、`pip install -e ".[mcp]"` を実行した Python です。登録後に Claude Code から呼べることは未検証です。
+`/path/to/.venv/bin/python` は、`pip install -e ".[mcp]"` を実行した Python です。**`-e` に渡した値は、Claude Code の設定ファイルに保存されます**(登録を実行していないため、保存先は未検証)。キーが全権であることと合わせて、そのファイルを他人に見せない、リポジトリに入れない、としてください。登録後に Claude Code から呼べることは未検証です。
 
 **サーバー自体は、実際のプロセスを stdio で起動する MCP クライアント(Python SDK の `stdio_client` と `ClientSession`)から呼んで、確認済みです。** この起動は、登録が Claude Code に代わってすることと同じです(`python -m academic_paper_mcp` に環境変数を渡して起動する)。
 
@@ -286,7 +289,7 @@ codex mcp add academic-papers \
   -- /path/to/.venv/bin/python -m academic_paper_mcp
 ```
 
-設定ファイルの `[mcp_servers.<名前>]` に書く形は未確認です。サーバー自体の動作は、5.3 の確認がそのまま当てはまります(同じ `python -m academic_paper_mcp` です)。Codex からの実接続は未検証です。
+`--env` に渡した値は、`~/.codex/config.toml` に保存されます(5.3 と同じ注意です。保存されることは書式からの推測で、未検証)。設定ファイルの `[mcp_servers.<名前>]` に書く形は未確認です。サーバー自体の動作は、5.3 の確認がそのまま当てはまります(同じ `python -m academic_paper_mcp` です)。Codex からの実接続は未検証です。
 
 ### 5.5 GitHub Copilot
 
