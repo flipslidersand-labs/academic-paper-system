@@ -11,7 +11,7 @@ import pytest
 from academic_paper_cli import main
 
 ROOT = Path(__file__).parent.parent
-KEY = "sk-test-SECRET-key-123"
+KEY = "sk-test-SECRET-key-123"  # gitleaks:allow (test dummy)
 BODY_SECRET = "SECRET-RESPONSE-BODY"
 
 RESULTS = [
