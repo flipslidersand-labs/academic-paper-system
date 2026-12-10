@@ -30,6 +30,30 @@ class Job:
     finished_at: float | None = None
     result: dict | None = None
 
+    # State transitions. Each is synchronous (no await), so an observer on the event loop never
+    # sees e.g. status="failed" with finished_at=None (#903). An existing finished_at is kept.
+
+    def start(self, total: int = 0) -> None:
+        """pending -> running."""
+        self.status = "running"
+        self.total = total
+
+    def finish_ok(self) -> None:
+        """-> done."""
+        self.status = "done"
+        self._stamp_finished()
+
+    def finish_failed(self, error: str, *, count: int = 1) -> None:
+        """-> failed: append ``error``, add ``count`` to ``failed`` (0 for a job-level error)."""
+        self.failed += count
+        self.errors.append(error)
+        self.status = "failed"
+        self._stamp_finished()
+
+    def _stamp_finished(self) -> None:
+        if self.finished_at is None:
+            self.finished_at = time.time()
+
     def to_dict(self) -> dict:
         d = {f.name: getattr(self, f.name) for f in fields(self)}
         d["errors"] = self.errors[:10]
@@ -77,12 +101,10 @@ class JobStore:
             for row in load_all_jobs(conn):
                 job = Job.from_row(row)
                 if job.status in ("pending", "running"):
-                    job.status = "failed"
-                    job.errors = [*job.errors, "Server restarted while job was in flight"]
-                    # Set together with status so the job is eligible for _evict_finished().
-                    # Keep an existing value (e.g. a cancelled summarize-all) as the real end time.
-                    if job.finished_at is None:
-                        job.finished_at = time.time()
+                    # finish_failed sets finished_at together with status so the job is eligible
+                    # for _evict_finished(); an existing value (e.g. a cancelled summarize-all)
+                    # stays as the real end time. count=0: this is not a per-item failure.
+                    job.finish_failed("Server restarted while job was in flight", count=0)
                     upsert_job(conn, job)
                 jobs.append(job)
         return jobs

@@ -319,7 +319,7 @@ pytest tests/ --cov=academic_paper --cov-report=html
 - `test_collect_common.py` — `scripts/_collect_common.py` の共通ヘルパー
 - `test_collect_scripts.py` — 各コレクタースクリプトの fetch/parse ロジック
 - `test_arxiv_collect.py` — `scripts/arxiv_collect.py` のウォーターマーク検証
-- `test_semantic_scholar_collect_main.py` — `scripts/semantic_scholar_collect.py` の `main()` 引数処理と日付片側既定値
+- `test_openalex_collect_dry_run.py` — `scripts/openalex_collect.py` の `--dry-run` が ingest も summary 書き込みもしないこと
 - `test_ingest_client.py` — `scripts/ingest_client.py` の認証ヘッダー
 - `test_config.py` — 設定値のプレースホルダー URL 拒否
 - `test_hybrid.py` — ハイブリッド検索 RRF マージ
