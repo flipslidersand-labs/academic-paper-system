@@ -378,6 +378,63 @@ def test_failed_write_does_not_hold_write_lock_for_other_connections(temp_db):
         other.close()
 
 
+def test_list_papers_filtered_inside_transaction_warns_and_keeps_it(temp_db, caplog):
+    """Inside a caller-managed transaction: one warning, and the caller's work is not rolled back."""
+    conn = get_connection(temp_db)
+    other = get_connection(temp_db)
+    try:
+        save_paper(conn, "a.pdf", "hash-a")  # committed
+        conn.execute("INSERT INTO papers (file_name, file_hash, ingested_at) VALUES ('b.pdf', 'hash-b', 'now')")
+        assert conn.in_transaction
+
+        with caplog.at_level("WARNING", logger="academic_paper.db"):
+            total, papers = list_papers_filtered(conn)
+
+        warnings = [r for r in caplog.records if "called inside an existing transaction" in r.getMessage()]
+        assert len(warnings) == 1
+        assert warnings[0].levelname == "WARNING"
+        # The caller's transaction survives and still sees its own uncommitted row.
+        assert conn.in_transaction
+        assert total == 2
+        assert {p["file_name"] for p in papers} == {"a.pdf", "b.pdf"}
+        assert conn.execute("SELECT COUNT(*) FROM papers").fetchone()[0] == 2
+        # Not visible to others until the caller commits, and then it persists.
+        assert other.execute("SELECT COUNT(*) FROM papers").fetchone()[0] == 1
+        conn.commit()
+        assert other.execute("SELECT COUNT(*) FROM papers").fetchone()[0] == 2
+    finally:
+        conn.close()
+        other.close()
+
+
+def test_list_papers_filtered_inside_explicit_begin_keeps_it(temp_db, caplog):
+    """An explicit BEGIN held by the caller is likewise left open."""
+    conn = get_connection(temp_db)
+    try:
+        conn.execute("BEGIN")
+        with caplog.at_level("WARNING", logger="academic_paper.db"):
+            list_papers_filtered(conn)
+        assert "called inside an existing transaction" in caplog.text
+        assert conn.in_transaction
+    finally:
+        conn.close()
+
+
+def test_list_papers_filtered_outside_transaction_leaves_none_open(temp_db, caplog):
+    conn = get_connection(temp_db)
+    try:
+        save_paper(conn, "a.pdf", "hash-a")
+        assert not conn.in_transaction
+        with caplog.at_level("WARNING", logger="academic_paper.db"):
+            total, papers = list_papers_filtered(conn)
+        assert total == 1 and len(papers) == 1
+        assert "called inside an existing transaction" not in caplog.text
+        assert not [r for r in caplog.records if r.levelname == "WARNING"]
+        assert not conn.in_transaction
+    finally:
+        conn.close()
+
+
 # --- summaries columns derived from PaperSummary (#530) ---
 
 
@@ -576,3 +633,19 @@ def test_init_db_upgrades_legacy_papers_table_and_keeps_rows(tmp_path):
     conn.close()
     assert {"categories", "published_date"} <= cols
     assert (row["file_name"], row["categories"], row["published_date"]) == ("old.pdf", None, None)
+
+
+def test_commit_false_defers_chunks_and_status_until_caller_commits(temp_db):
+    """commit=False writes stay invisible to other connections until the caller commits (#927)."""
+    from academic_paper.db import db_connection, get_paper, save_chunks, save_paper, update_paper_status
+
+    chunk = {"text": "t", "chunk_index": 0, "page_start": 1, "page_end": 1, "token_count": 1, "qdrant_id": "q"}
+    with db_connection(temp_db) as writer, db_connection(temp_db) as reader:
+        paper_id = save_paper(writer, "a.pdf", "h-defer", title="A")
+        save_chunks(writer, paper_id, [chunk], commit=False)
+        update_paper_status(writer, paper_id, "indexed", commit=False)
+        assert reader.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] == 0
+        assert get_paper(reader, paper_id)["status"] != "indexed"
+        writer.commit()
+        assert reader.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] == 1
+        assert get_paper(reader, paper_id)["status"] == "indexed"

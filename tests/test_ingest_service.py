@@ -558,3 +558,51 @@ def test_register_paper_valid_metadata_replaces_failed_row(temp_db, override_set
         row = get_paper_by_hash(conn, "h-failed")
     assert row["id"] == new_id
     assert row["status"] == "pending"
+
+
+def _pending_paper(db_path):
+    from academic_paper.db import db_connection, save_paper
+
+    with db_connection(db_path) as conn:
+        return save_paper(conn, "a.pdf", "h-atomic", title="A")
+
+
+def _paper_status(db_path, paper_id):
+    from academic_paper.db import db_connection, get_paper
+
+    with db_connection(db_path) as conn:
+        return get_paper(conn, paper_id)["status"]
+
+
+@_sync
+async def test_ingest_write_is_atomic_when_status_update_fails(temp_db, override_settings):
+    """A failing status update must not leave chunks / FTS rows committed (#927)."""
+    override_settings(academic_db=temp_db)
+    paper_id = _pending_paper(temp_db)
+    embedder, store = _deps()
+    chunk = {"text": "hello", "chunk_index": 0, "page_start": 1, "page_end": 1, "token_count": 1}
+    with (
+        patch.object(svc, "extract_text", return_value=_PAGES),
+        patch.object(svc, "chunk_pages", return_value=[chunk]),
+        patch.object(svc, "update_paper_status", side_effect=sqlite3.OperationalError("database is locked")),
+        pytest.raises(sqlite3.OperationalError),
+    ):
+        await svc.ingest_pipeline("/x.pdf", paper_id, "h-atomic", "a.pdf", embedder=embedder, vector_store=store)
+    assert _count(temp_db, "chunks") == 0
+    assert _count(temp_db, "chunks_fts_docsize") == 0
+    assert _paper_status(temp_db, paper_id) != "indexed"
+    store.adelete_by_paper_id.assert_awaited_once_with(paper_id)
+
+
+@_sync
+async def test_ingest_write_commits_chunks_and_status_together(temp_db, override_settings):
+    override_settings(academic_db=temp_db)
+    paper_id = _pending_paper(temp_db)
+    embedder, store = _deps()
+    chunk = {"text": "hello", "chunk_index": 0, "page_start": 1, "page_end": 1, "token_count": 1}
+    with patch.object(svc, "extract_text", return_value=_PAGES), patch.object(svc, "chunk_pages", return_value=[chunk]):
+        n = await svc.ingest_pipeline("/x.pdf", paper_id, "h-atomic", "a.pdf", embedder=embedder, vector_store=store)
+    assert n == 1
+    assert _count(temp_db, "chunks") == 1
+    assert _count(temp_db, "chunks_fts_docsize") == 1
+    assert _paper_status(temp_db, paper_id) == "indexed"
