@@ -5,6 +5,7 @@ import sqlite3
 
 import httpx
 import pytest
+from qdrant_client.http.exceptions import ResponseHandlingException
 
 from academic_paper.errors import ErrorInfo, _safe_error_message, classify_error
 from academic_paper.llm import LLMOutputError
@@ -30,6 +31,30 @@ def test_kind_and_status(exc, kind, status):
     info = classify_error(exc, "fb")
     assert isinstance(info, ErrorInfo)
     assert (info.kind, info.status) == (kind, status)
+
+
+@pytest.mark.parametrize(
+    ("cause", "kind", "status"),
+    [
+        # qdrant-client wraps every httpx failure in ResponseHandlingException (#942, #976).
+        # Only the server-disconnect case is a 503; the other causes keep their existing 502.
+        (httpx.RemoteProtocolError("Server disconnected"), "upstream_unavailable", 503),
+        (httpx.ConnectError("x"), "upstream_protocol", 502),
+        (httpx.ReadTimeout("x"), "upstream_protocol", 502),
+        (httpx.UnsupportedProtocol("x"), "upstream_protocol", 502),
+        (ValueError("x"), "upstream_protocol", 502),
+    ],
+)
+def test_wrapped_qdrant_response_handling_exception(cause, kind, status):
+    info = classify_error(ResponseHandlingException(cause), "fb")
+    assert (info.kind, info.status) == (kind, status)
+
+
+def test_wrapped_remote_protocol_error_found_via_cause_chain():
+    """The wrapped error is also found through __cause__ / __context__, not only args[0] (#976)."""
+    exc = ResponseHandlingException("wrapped")
+    exc.__cause__ = httpx.RemoteProtocolError("Server disconnected")
+    assert classify_error(exc, "fb").status == 503
 
 
 def test_classify_error_never_logs_or_leaks(caplog):
