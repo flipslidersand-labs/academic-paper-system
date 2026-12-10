@@ -326,6 +326,7 @@ pytest tests/ --cov=academic_paper --cov-report=html
 - `test_cli_utils.py` — `scripts/cli_utils.py` の argparse バリデータ
 - `test_http_client.py` — `academic_paper/http_client.py` の注入/一時 AsyncClient ヘルパー
 - `test_scripts_deps.py` — scripts/ が import するサードパーティ依存の宣言漏れ検出
+- `test_workflow_runners.py` — workflow の `runs-on` が `vars.GATE_RUNNER` のみで、直前のコメント・README と食い違わない (ADR-010)
 - `test_search_service.py` — `academic_paper/services/search_service.py` (FastAPI 非起動の単体テスト)
 - `test_mcp_server.py` — `academic_paper_mcp` (SDK のインメモリクライアントと respx。読み取り専用・エラー文にキー/本文を出さない)
 - `test_auth_keys.py` / `test_auth_scope.py` / `test_ui_auth.py` — API キー・スコープ・UI の認証

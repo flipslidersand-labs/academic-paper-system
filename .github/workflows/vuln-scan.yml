@@ -19,8 +19,11 @@ on:
     - cron: "0 3 * * 1" # weekly: new CVEs appear without any commit
   workflow_dispatch:
 
+# #951: PRs share a group per PR number (older runs are cancelled). Everything else groups by
+# commit sha, so each push to main keeps its own result instead of being dropped from the
+# single pending slot; schedule / workflow_dispatch also get their own sha and may run in parallel.
 concurrency:
-  group: vuln-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: vuln-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -37,7 +40,7 @@ env:
 
 jobs:
   pip-audit:
-    # Pure-Python job: follow the org runner var, same resolution as qa-workflows python-test.yml.
+    # Pure-Python job: runs-on is vars.GATE_RUNNER as-is (no default, no ubuntu-latest fallback; ADR-010).
     runs-on: ${{ vars.GATE_RUNNER }}
     timeout-minutes: 10
     steps:
@@ -58,8 +61,9 @@ jobs:
         run: pip-audit --require-hashes --disable-pip -r requirements.lock
 
   trivy-image:
-    # `docker build` needs a docker socket, which linux-general (ARC) lacks —
-    # keep ubuntu-latest, same constraint as ci.yml's docker-build job.
+    # runs-on is vars.GATE_RUNNER as in every other job (no default, ADR-010). `docker build`
+    # needs a docker socket, so the GATE_RUNNER value must be a runner that has one
+    # (same constraint as ci.yml's docker-build job).
     runs-on: ${{ vars.GATE_RUNNER }}
     timeout-minutes: 20
     steps:

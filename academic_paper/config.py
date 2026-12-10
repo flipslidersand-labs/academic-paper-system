@@ -55,7 +55,14 @@ class Settings(BaseSettings):
         gt=0,
         description="Embedding vector dimension; must match the embedding model and Qdrant collection",
     )
-    port: int = Field(default=8020, gt=0, description="Port for API server")
+    port: int = Field(
+        default=8020,
+        gt=0,
+        description=(
+            "未使用 (unused): nothing reads this value. The listening port is set by uvicorn --port "
+            "(Dockerfile: 8020). Kept so an existing PORT line in an env file still loads (extra=forbid) (#953)"
+        ),
+    )
     google_api_key: str = Field(default="", description="Google API key for generative AI")
     llm_provider: Literal["auto", "gemini", "ollama", "none"] = Field(
         default="auto",
@@ -89,7 +96,13 @@ class Settings(BaseSettings):
         default=False,
         description="Expose /docs, /redoc and /openapi.json (ENABLE_DOCS=true). Off by default: they are unauthenticated (#648)",
     )
-    api_key: str = Field(default="", description="X-API-Key for write and read endpoints; empty = no auth (#241)")
+    api_key: str = Field(
+        default="",
+        description=(
+            "X-API-Key for write and read endpoints. Empty alone does not disable auth: startup is "
+            "refused unless AUTH_DISABLED=true (#646)"
+        ),
+    )
     auth_disabled: bool = Field(
         default=False,
         description=(
@@ -101,14 +114,14 @@ class Settings(BaseSettings):
         default="",
         description=(
             "Comma-separated additional X-API-Keys accepted alongside api_key (key rotation, #601); "
-            "empty elements are dropped; api_key and api_keys both empty = no auth"
+            "empty elements are dropped; with api_key also empty, startup is refused unless AUTH_DISABLED=true (#646)"
         ),
     )
     ingest_api_key: str = Field(
         default="",
         description=(
-            "X-API-Key limited to the ingest scope (POST /papers/ingest only once scopes are "
-            "enforced, #355); empty = not configured. Setting it alone still enables auth"
+            "X-API-Key limited to the ingest scope (POST /papers/ingest only; enforced by "
+            "require_scope, #355); empty = not configured. Setting it alone still enables auth"
         ),
     )
     pdf_extract_timeout: int = Field(

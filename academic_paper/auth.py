@@ -1,7 +1,7 @@
 """API-key authentication with scope checks (#602, parent #355).
 
 api_key / api_keys hold every scope; ingest_api_key holds only the ingest scope
-(#626). Endpoints do not yet request scopes, so existing behavior is unchanged.
+(#626). Routes enforce scopes through require_scope (e.g. routers/jobs.py).
 """
 
 import hmac
