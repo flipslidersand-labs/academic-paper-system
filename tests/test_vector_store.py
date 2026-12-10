@@ -582,6 +582,31 @@ def test_qdrant_remote_protocol_error_final_failure_is_classified_503():
         assert (info.kind, info.status) == ("upstream_unavailable", 503)
 
 
+def test_qdrant_wrapped_remote_protocol_error_final_failure_is_classified_503():
+    """qdrant-client が包んだ RemoteProtocolError を使い切ると ResponseHandlingException が出て、503 に分類される (#976)
+
+    実運用ではクライアントが例外を ResponseHandlingException に包むため、直接の例外だけを見るテストでは足りない。
+    """
+    from academic_paper.errors import classify_error
+
+    with patch("academic_paper.vector_store.QdrantClient") as MockClient:  # noqa: N806
+        mock_client = MagicMock()
+        MockClient.return_value = mock_client
+        error = ResponseHandlingException(httpx.RemoteProtocolError(_REMOTE_PROTOCOL_MSG))
+        mock_client.query_points.side_effect = error
+
+        store = QdrantStore(url="http://test", collection="c")
+        with patch("academic_paper.retry.time.sleep") as mock_sleep:
+            with pytest.raises(ResponseHandlingException) as excinfo:
+                store._search([0.1] * 768, limit=10)
+
+        assert excinfo.value is error
+        assert mock_client.query_points.call_count == 3
+        assert mock_sleep.call_count == 2
+        info = classify_error(excinfo.value)
+        assert (info.kind, info.status) == ("upstream_unavailable", 503)
+
+
 def test_qdrant_does_not_retry_other_transport_errors():
     """TransportError 全体ではなく RemoteProtocolError だけを足す: UnsupportedProtocol は 1 回で送出 (#976)"""
     with patch("academic_paper.vector_store.QdrantClient") as MockClient:  # noqa: N806

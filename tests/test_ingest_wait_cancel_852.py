@@ -179,6 +179,6 @@ def test_cancel_propagates_and_logs_error_when_compensation_raises(temp_db, over
         with pytest.raises(asyncio.CancelledError):  # not replaced by the compensation RuntimeError
             await task
 
-    with caplog.at_level(logging.ERROR, logger=papers_router.logger.name):
+    with caplog.at_level(logging.ERROR, logger=ingest_service.logger.name):
         asyncio.run(run())
     assert any("Cancel compensation failed" in r.message and r.levelno == logging.ERROR for r in caplog.records)

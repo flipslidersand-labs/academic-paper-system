@@ -121,6 +121,28 @@ def test_list_papers_filtered_by_category(temp_db):
     assert papers[0]["file_name"] == "a.pdf"
 
 
+def test_list_papers_filtered_total_is_filtered_count(temp_db):
+    """total is the number of papers matching the filters, before limit/offset (not the unfiltered count)."""
+    conn = get_connection(temp_db)
+    for i in range(3):
+        save_paper(conn, f"ai{i}.pdf", f"hai{i}", categories=["cs.AI"])
+    for i in range(2):
+        save_paper(conn, f"ml{i}.pdf", f"hml{i}", categories=["stat.ML"])
+    conn.close()
+
+    conn = get_connection(temp_db)
+    total_all, _ = list_papers_filtered(conn)
+    total, papers = list_papers_filtered(conn, category="cs.AI", limit=2)
+    total_page2, papers_page2 = list_papers_filtered(conn, category="cs.AI", limit=2, offset=2)
+    conn.close()
+
+    assert total_all == 5
+    assert total == 3  # filtered count, not 5 (unfiltered) and not 2 (page size)
+    assert len(papers) == 2
+    assert total_page2 == 3
+    assert len(papers_page2) == 1
+
+
 def test_list_papers_filtered_by_category_rejects_substring_matches(temp_db):
     """cs.AI must not match cs.AIS / stat.AI (JSON-string LIKE false positives) or NULL categories."""
     conn = get_connection(temp_db)

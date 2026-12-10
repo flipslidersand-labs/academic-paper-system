@@ -217,10 +217,11 @@ def save_paper(
     ingested_at = datetime.now(UTC).isoformat()
 
     authors = kwargs.get("authors")
-    authors_json = json.dumps(authors) if authors else None
+    # ensure_ascii=False keeps non-ASCII names readable in the column (#933).
+    authors_json = json.dumps(authors, ensure_ascii=False) if authors else None
 
     categories = kwargs.get("categories")
-    categories_json = json.dumps(categories) if categories else None
+    categories_json = json.dumps(categories, ensure_ascii=False) if categories else None
 
     cursor.execute(
         """
@@ -364,16 +365,19 @@ def list_papers_filtered(
               unscored papers last).
 
     Returns:
-        (total, papers) where total is the unfiltered count.
+        (total, papers) where total is the number of papers matching the
+        filters (before limit/offset), not the count of all papers.
     """
     cursor = conn.cursor()
     conditions: list[str] = []
     params: list = []
 
     if author:
+        # Match per decoded name via json_each, so rows stored with \uXXXX escapes (written before
+        # #933) and rows stored as UTF-8 both match, and JSON syntax characters never do.
         # Escape LIKE wildcards so '%' / '_' in user input match literally.
         escaped = author.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        conditions.append("authors LIKE ? ESCAPE '\\'")
+        conditions.append("EXISTS (SELECT 1 FROM json_each(papers.authors) WHERE value LIKE ? ESCAPE '\\')")
         params.append(f"%{escaped}%")
     if category:
         # categories is a JSON array; LIKE '%cs.AI%' would also match "cs.AIS" or "stat.AI".
