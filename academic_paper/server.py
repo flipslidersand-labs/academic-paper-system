@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from academic_paper.auth import PreAuthBodyGuard, Scope, require_scope
-from academic_paper.config import get_settings
+from academic_paper.config import Settings, get_settings
 from academic_paper.db import (
     count_rows,
     db_connection,
@@ -166,111 +166,139 @@ def _docs_kwargs(enabled: bool) -> dict[str, None]:
     return {} if enabled else {"docs_url": None, "redoc_url": None, "openapi_url": None}
 
 
-app = FastAPI(title="Academic Paper System", lifespan=lifespan, **_docs_kwargs(get_settings().enable_docs))
-
-
-@app.exception_handler(DomainError)
-async def _domain_error_handler(_request: Request, exc: DomainError) -> JSONResponse:
-    """Service-layer DomainError -> HTTP, same {"detail": ...} body as HTTPException (#741)."""
-    info = classify_error(exc)
-    return JSONResponse(status_code=info.status, content={"detail": info.public_message})
-
-
-# /metrics is added by Instrumentator.expose() rather than manually registered, so it
-# must be gated the same way as every other route: pass require_scope(Scope.ADMIN) as a
-# dependency (#299 — request-path counters and latency histograms are otherwise
-# readable without auth whenever API_KEY is set).
-Instrumentator().instrument(app).expose(app, dependencies=[Depends(require_scope(Scope.ADMIN))])
-
-
-app.include_router(papers_router)
-app.include_router(jobs_router)
-app.include_router(summary_router)
-
-
-@app.get("/search", dependencies=[Depends(require_scope(Scope.READ))])
-async def search(
-    q: str = Query(..., min_length=1, max_length=1000),
-    mode: str = Query("hybrid", pattern=f"^({'|'.join(SEARCH_MODES)})$"),
-    limit: int = Query(10, ge=1, le=100),
-    paper_id: int | None = Query(None),
-    snippet_length: int = Query(
-        200, ge=0, description="Max snippet length (0=full text); affects keyword/vector/hybrid only"
-    ),
-    nuggets_per_chunk: int = Query(3, ge=1, le=10, description="Sentences per chunk (nugget mode only)"),
-    nugget_embed_weight: float = Query(
-        0.7,
-        ge=0.0,
-        le=1.0,
-        description="Embedding weight in nugget hybrid scoring: 0=BM25-only, 1=embed-only "
-        "(nugget mode only; nugget-rag-eval #11 found 0.7 optimal)",
-    ),
-):
-    """Search papers using vector, keyword, hybrid, or nugget mode.
-
-    nugget mode: runs hybrid search then extracts the top-N most query-relevant
-    sentences from each chunk instead of returning the full snippet. Reduces
-    context length by ~68% while maintaining Recall@5.
-    """
-    with mapped_errors("Search failed: check query and try again", "Search error for query=%r mode=%s", q, mode):
-        return await run_search(
-            get_settings().academic_db,
-            app.state.embedder,
-            app.state.vector_store,
-            q=q,
-            mode=mode,
-            limit=limit,
-            paper_id=paper_id,
-            snippet_length=snippet_length,
-            nuggets_per_chunk=nuggets_per_chunk,
-            nugget_embed_weight=nugget_embed_weight,
-        )
-
-
-@app.get("/health")
-async def health():
-    """Qdrant / embedding-svc 疎通チェック。全アップストリーム障害時は HTTP 503 を返す (#195)。"""
-    status = {"qdrant": "ok", "embedding_svc": "ok", "embedding_svc_reason": "ok"}
-    overall = "ok"
-
-    try:
-        await app.state.vector_store.aping()
-    except Exception:
-        status["qdrant"] = "error"
-        overall = "degraded"
-
-    try:
-        await app.state.embedder.health()
-    except Exception as exc:
-        status["embedding_svc"] = "error"
-        # Distinguish a rejected key (hybrid/ingest dead) from an unreachable host (#793).
-        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403):
-            status["embedding_svc_reason"] = "unauthorized"
-        elif isinstance(exc, httpx.TransportError):
-            status["embedding_svc_reason"] = "unreachable"
-        else:
-            status["embedding_svc_reason"] = "error"
-        overall = "degraded"
-
-    http_status = 503 if overall == "degraded" else 200
-    return JSONResponse(content={"status": overall, **status}, status_code=http_status)
-
-
-@app.get("/stats", dependencies=[Depends(require_scope(Scope.READ))])
-def stats():
-    """DB統計情報"""
-    with mapped_errors("Failed to get stats", "Failed to get stats"):
-        with db_connection(get_settings().academic_db) as conn:
-            counts = count_rows(conn)
-            try:
-                qdrant_points = app.state.vector_store.count_points()
-            except Exception:
-                qdrant_points = -1
-        return {**counts, "qdrant_points": qdrant_points}
-
-
-# Serve frontend at /ui — must be mounted after all API routes
 _frontend_dir = Path(__file__).parent.parent / "frontend"
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build a fully wired FastAPI app: exception handler, /metrics, routers, middleware and /ui.
+
+    Every call returns an independent instance (own state, routes and middleware). `settings` decides
+    whether /docs is exposed; it defaults to the process-wide get_settings(). Everything else
+    (lifespan, routers, auth) keeps reading get_settings(), as it did before this factory existed (#967).
+    """
+    app = FastAPI(
+        title="Academic Paper System",
+        lifespan=lifespan,
+        **_docs_kwargs((settings or get_settings()).enable_docs),
+    )
+
+    @app.exception_handler(DomainError)
+    async def _domain_error_handler(_request: Request, exc: DomainError) -> JSONResponse:
+        """Service-layer DomainError -> HTTP, same {"detail": ...} body as HTTPException (#741)."""
+        info = classify_error(exc)
+        return JSONResponse(status_code=info.status, content={"detail": info.public_message})
+
+    # /metrics is added by Instrumentator.expose() rather than manually registered, so it
+    # must be gated the same way as every other route: pass require_scope(Scope.ADMIN) as a
+    # dependency (#299 — request-path counters and latency histograms are otherwise
+    # readable without auth whenever API_KEY is set).
+    Instrumentator().instrument(app).expose(app, dependencies=[Depends(require_scope(Scope.ADMIN))])
+
+    app.include_router(papers_router)
+    app.include_router(jobs_router)
+    app.include_router(summary_router)
+
+    @app.get("/search", dependencies=[Depends(require_scope(Scope.READ))])
+    async def search(
+        q: str = Query(..., min_length=1, max_length=1000),
+        mode: str = Query("hybrid", pattern=f"^({'|'.join(SEARCH_MODES)})$"),
+        limit: int = Query(10, ge=1, le=100),
+        paper_id: int | None = Query(None),
+        snippet_length: int = Query(
+            200, ge=0, description="Max snippet length (0=full text); affects keyword/vector/hybrid only"
+        ),
+        nuggets_per_chunk: int = Query(3, ge=1, le=10, description="Sentences per chunk (nugget mode only)"),
+        nugget_embed_weight: float = Query(
+            0.7,
+            ge=0.0,
+            le=1.0,
+            description="Embedding weight in nugget hybrid scoring: 0=BM25-only, 1=embed-only "
+            "(nugget mode only; nugget-rag-eval #11 found 0.7 optimal)",
+        ),
+    ):
+        """Search papers using vector, keyword, hybrid, or nugget mode.
+
+        nugget mode: runs hybrid search then extracts the top-N most query-relevant
+        sentences from each chunk instead of returning the full snippet. Reduces
+        context length by ~68% while maintaining Recall@5.
+        """
+        with mapped_errors("Search failed: check query and try again", "Search error for query=%r mode=%s", q, mode):
+            return await run_search(
+                get_settings().academic_db,
+                app.state.embedder,
+                app.state.vector_store,
+                q=q,
+                mode=mode,
+                limit=limit,
+                paper_id=paper_id,
+                snippet_length=snippet_length,
+                nuggets_per_chunk=nuggets_per_chunk,
+                nugget_embed_weight=nugget_embed_weight,
+            )
+
+    @app.get("/health")
+    async def health():
+        """Qdrant / embedding-svc 疎通チェック。全アップストリーム障害時は HTTP 503 を返す (#195)。"""
+        status = {"qdrant": "ok", "embedding_svc": "ok", "embedding_svc_reason": "ok"}
+        overall = "ok"
+
+        try:
+            await app.state.vector_store.aping()
+        except Exception:
+            status["qdrant"] = "error"
+            overall = "degraded"
+
+        try:
+            await app.state.embedder.health()
+        except Exception as exc:
+            status["embedding_svc"] = "error"
+            # Distinguish a rejected key (hybrid/ingest dead) from an unreachable host (#793).
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403):
+                status["embedding_svc_reason"] = "unauthorized"
+            elif isinstance(exc, httpx.TransportError):
+                status["embedding_svc_reason"] = "unreachable"
+            else:
+                status["embedding_svc_reason"] = "error"
+            overall = "degraded"
+
+        http_status = 503 if overall == "degraded" else 200
+        return JSONResponse(content={"status": overall, **status}, status_code=http_status)
+
+    @app.get("/stats", dependencies=[Depends(require_scope(Scope.READ))])
+    def stats():
+        """DB統計情報"""
+        with mapped_errors("Failed to get stats", "Failed to get stats"):
+            with db_connection(get_settings().academic_db) as conn:
+                counts = count_rows(conn)
+                try:
+                    qdrant_points = app.state.vector_store.count_points()
+                except Exception:
+                    qdrant_points = -1
+            return {**counts, "qdrant_points": qdrant_points}
+
+    # Registered before _security_headers so the 401/403 it returns still gets the security headers (#899).
+    app.add_middleware(PreAuthBodyGuard)
+
+    ui_csp_value = (
+        _ui_csp(_index.read_text(encoding="utf-8")) if (_index := _frontend_dir / "index.html").exists() else None
+    )
+
+    @app.middleware("http")
+    async def _security_headers(request: Request, call_next):
+        """nosniff / frame / referrer headers on every response; CSP on the /ui shell (#734)."""
+        response = await call_next(request)
+        for name, value in _SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        path = request.url.path
+        if ui_csp_value and (path == "/ui" or path.startswith("/ui/")):
+            response.headers.setdefault("Content-Security-Policy", ui_csp_value)
+        return response
+
+    # Serve frontend at /ui — must be mounted after all API routes
+    if _frontend_dir.exists():
+        app.mount("/ui", StaticFiles(directory=str(_frontend_dir), html=True), name="ui")
+
+    return app
 
 
 def _inline_script_hashes(html: str) -> list[str]:
@@ -294,26 +322,6 @@ _SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
 }
-_ui_csp_value = (
-    _ui_csp(_index.read_text(encoding="utf-8")) if (_index := _frontend_dir / "index.html").exists() else None
-)
 
-
-# Registered before _security_headers so the 401/403 it returns still gets the security headers (#899).
-app.add_middleware(PreAuthBodyGuard)
-
-
-@app.middleware("http")
-async def _security_headers(request: Request, call_next):
-    """nosniff / frame / referrer headers on every response; CSP on the /ui shell (#734)."""
-    response = await call_next(request)
-    for name, value in _SECURITY_HEADERS.items():
-        response.headers.setdefault(name, value)
-    path = request.url.path
-    if _ui_csp_value and (path == "/ui" or path.startswith("/ui/")):
-        response.headers.setdefault("Content-Security-Policy", _ui_csp_value)
-    return response
-
-
-if _frontend_dir.exists():
-    app.mount("/ui", StaticFiles(directory=str(_frontend_dir), html=True), name="ui")
+# ASGI entrypoint (`uvicorn academic_paper.server:app`): the one instance the process serves.
+app = create_app()
