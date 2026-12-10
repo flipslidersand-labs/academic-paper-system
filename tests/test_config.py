@@ -241,3 +241,41 @@ def test_placeholder_helper_whole_vs_partial():
         _reject_placeholder("abc<def", whole=False)
     with pytest.raises(ValueError, match="placeholder"):
         _reject_placeholder("<key>", whole=True)
+
+
+def test_unused_port_setting_is_documented_or_removed():
+    # #953: Settings.port is read nowhere (listening port = uvicorn --port / Dockerfile).
+    # The field stays so a PORT line in an existing env file still loads (extra=forbid);
+    # its description must say it is unused.
+    assert "未使用" in Settings.model_fields["port"].description
+
+
+def test_port_in_env_file_still_loads(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text("PORT=9999\n")
+    monkeypatch.delenv("PORT", raising=False)
+    # conftest disables model_config["env_file"], so pass the file explicitly.
+    settings = Settings(
+        _env_file=str(env_file), embedding_svc_url="http://localhost:9092", qdrant_url="http://localhost:6333"
+    )
+    assert settings.port == 9999
+
+
+@pytest.mark.parametrize(
+    ("field", "stale"),
+    [
+        ("api_key", "empty = no auth"),
+        ("api_keys", "empty = no auth"),
+        ("ingest_api_key", "once scopes are"),
+    ],
+)
+def test_auth_field_descriptions_not_stale(field, stale):
+    # #953: empty keys alone no longer mean no-auth (AUTH_DISABLED=true is required, #646),
+    # and scopes are already enforced (#355).
+    assert stale not in Settings.model_fields[field].description
+
+
+def test_auth_docstring_does_not_claim_scopes_unrequested():
+    import academic_paper.auth as auth
+
+    assert "do not yet request scopes" not in auth.__doc__

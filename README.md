@@ -234,8 +234,9 @@ MIT
 ## Scheduled jobs
 
 The daily arXiv collection, the weekly portfolio publish and their watchdog run from a private ops repo on a
-self-hosted runner. The watchdog check logic (`scripts/watchdog_check.py`) stays in this repo. This public repo has no self-hosted runner and no `runs-on` pointing at one: public CI uses
-GitHub-hosted runners only.
+self-hosted runner. The watchdog check logic (`scripts/watchdog_check.py`) stays in this repo. Every `runs-on:` in this repo's workflows is `${{ vars.GATE_RUNNER }}`, with no default and no
+runner name in the code. Which runner that is comes from the repository variable, not from this repo's code
+(`docker-build` and `trivy-image` use docker, so the value must be a runner with a docker socket).
 
 ## 設計判断 / Architecture decisions
 
@@ -301,7 +302,7 @@ Docker Compose での起動、非 root(uid 10001)の注意、`QDRANT_API_KEY` �
 ## 運用上の注意
 
 - 単一プロセス・単一ワーカー前提です。`uvicorn --workers>1` やレプリカ増設には対応していません(ジョブ状態の正本がプロセス内メモリのため。[ADR](docs/adr/20261127-02-single-process-job-store.md))。
-- 日次の論文収集と週次のポートフォリオ公開は、非公開の ops リポから実行します。このリポの CI は GitHub-hosted ランナーだけを使います。
+- 日次の論文収集と週次のポートフォリオ公開は、非公開の ops リポから実行します。このリポの workflow の `runs-on:` はすべて `${{ vars.GATE_RUNNER }}` で、どのランナーかはリポジトリ変数が決めます(コードにランナー名は書きません)。
 
 ## ライセンス
 
