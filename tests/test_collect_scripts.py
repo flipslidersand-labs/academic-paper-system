@@ -248,6 +248,44 @@ def test_portfolio_score_badge_tiers():
     assert "bg-gray-100" in generate_portfolio.score_badge(0.1)
 
 
+def test_score_badge_boundaries():
+    # Thresholds are inclusive (>=): flipping to > must be caught.
+    assert "bg-green-100" in generate_portfolio.score_badge(0.7)
+    assert "bg-yellow-100" in generate_portfolio.score_badge(0.6999)
+    assert "bg-yellow-100" in generate_portfolio.score_badge(0.4)
+    assert "bg-gray-100" in generate_portfolio.score_badge(0.3999)
+
+
+def test_score_badge_extremes_and_truncation():
+    full = generate_portfolio.score_badge(1.0)
+    assert "bg-green-100" in full
+    assert ">100</span>" in full
+    zero = generate_portfolio.score_badge(0.0)
+    assert "bg-gray-100" in zero
+    assert ">0</span>" in zero
+    # Displayed value truncates (int), it does not round.
+    truncated = generate_portfolio.score_badge(0.699)
+    assert ">69</span>" in truncated
+    assert "bg-yellow-100" in truncated
+
+
+def _build_html_with_authors(authors: list) -> str:
+    papers = [{"id": 1, "title": "T", "authors": authors, "source": "arxiv", "file_name": "x.pdf"}]
+    return generate_portfolio.build_html(papers, {}, "2026-08-31")
+
+
+def test_build_html_authors_exactly_four_has_no_et_al():
+    out = _build_html_with_authors(["Auth1", "Auth2", "Auth3", "Auth4"])
+    assert "Auth1, Auth2, Auth3, Auth4" in out
+    assert "et al" not in out
+
+
+def test_build_html_more_than_four_authors_truncated_with_et_al():
+    out = _build_html_with_authors(["Auth1", "Auth2", "Auth3", "Auth4", "Auth5"])
+    assert "Auth1, Auth2, Auth3, Auth4 et al." in out
+    assert "Auth5" not in out
+
+
 def test_portfolio_source_link_escapes_and_links():
     paper = {"source": "arxiv", "file_name": "arxiv_2410.10071v1.pdf", "title": "<b>Title</b>"}
     link = generate_portfolio.source_link(paper)

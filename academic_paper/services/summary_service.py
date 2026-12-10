@@ -8,7 +8,6 @@ DomainError handler, so the response shape is unchanged. This module has no depe
 
 import asyncio
 import logging
-import time
 
 from academic_paper.config import get_settings
 from academic_paper.db import (
@@ -207,11 +206,10 @@ async def run_summarize_all(job_id: str, summarizer, llm, job_store) -> None:
     try:
         # running 化の persist も try 内に置く: 失敗しても except/finally で job を
         # 終端状態にし、実行中扱いのまま 409 が続かないようにする (#642)。
-        job.status = "running"
+        job.start()
         await job_store.persist(job)
         if summarizer is None:
-            job.status = "failed"
-            job.errors.append("Summarizer not initialized (LLM unavailable at job start)")
+            job.finish_failed("Summarizer not initialized (LLM unavailable at job start)", count=0)
             return
         rows = await asyncio.to_thread(_select_unsummarized)
 
@@ -233,21 +231,19 @@ async def run_summarize_all(job_id: str, summarizer, llm, job_store) -> None:
                 job.failed += 1
                 job.errors.append(f"paper_id={paper_id}: {_safe_error_message(e)}")
 
-        job.status = "done"
+        job.finish_ok()
     except Exception as e:
         logger.exception("Background summarize-all job=%s failed", job_id)
-        job.status = "failed"
-        job.errors.append(_safe_error_message(e))
+        # count=0: ジョブ全体の失敗は項目ごとの failed に数えない(従来どおり)。
+        job.finish_failed(_safe_error_message(e), count=0)
     except asyncio.CancelledError:
         # CancelledError は BaseException で `except Exception` に掛からない。放置すると
         # status=running のまま finished_at だけ入って永続化され、再起動まで 409 が続く (#934)。
         # in-memory を終端状態にして(finally が persist する)再送出する。
         logger.warning("Background summarize-all job=%s cancelled", job_id)
-        job.status = "failed"
-        job.errors.append("cancelled")
+        job.finish_failed("cancelled", count=0)
         raise
     finally:
-        job.finished_at = time.time()
         try:
             # 再キャンセルされても最終状態を残すため shield して settle を待つ (#872 と同じ)。
             await _persist_shielded(job_store, job)
