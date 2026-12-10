@@ -19,8 +19,11 @@ on:
     - cron: "0 3 * * 1" # weekly: new CVEs appear without any commit
   workflow_dispatch:
 
+# #951: PRs share a group per PR number (older runs are cancelled). Everything else groups by
+# commit sha, so each push to main keeps its own result instead of being dropped from the
+# single pending slot; schedule / workflow_dispatch also get their own sha and may run in parallel.
 concurrency:
-  group: vuln-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: vuln-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
