@@ -4,28 +4,53 @@ Path, status code and OpenAPI are unchanged. require_scope (#627) is applied per
  ``/jobs/summarize-all`` is declared before ``/jobs/{job_id}``.
 """
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+import asyncio
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from academic_paper.auth import Scope, require_scope
-from academic_paper.dependencies import get_llm, get_summarizer
+from academic_paper.dependencies import get_active_ingest_tasks, get_llm, get_summarizer
 from academic_paper.jobs import job_store
 from academic_paper.services.summary_service import run_summarize_all
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 
 @router.post("/jobs/summarize-all", status_code=202, dependencies=[Depends(require_scope(Scope.ADMIN))])
 async def start_summarize_all(
-    background_tasks: BackgroundTasks, llm=Depends(get_llm), summarizer=Depends(get_summarizer)
+    llm=Depends(get_llm), summarizer=Depends(get_summarizer), active=Depends(get_active_ingest_tasks)
 ):
-    """Start a background job to summarize all papers without a cached summary."""
+    """Start a background job to summarize all papers without a cached summary.
+
+    Started with asyncio.create_task, not BackgroundTasks: those run only after the response is sent, so a
+    send error or cancel left the job pending and re-submits 409 until restart (#1054).
+    """
     if llm is None or summarizer is None:
         raise HTTPException(status_code=503, detail="LLM not configured")
 
     job = await job_store.create_if_not_running(kind="summarize-all")
     if job is None:
         raise HTTPException(status_code=409, detail="A summarize-all job is already running")
-    background_tasks.add_task(run_summarize_all, job.id, summarizer, llm, job_store)
+    coro = run_summarize_all(job.id, summarizer, llm, job_store)
+    try:
+        task = asyncio.create_task(coro)
+    except BaseException:
+        # Error or cancel before a task owns the job (CancelledError is a BaseException): fail it so it
+        # does not stay pending and 409 re-submits.
+        coro.close()
+        job.finish_failed("Failed to start job", count=0)
+        try:
+            await asyncio.shield(job_store.persist(job))
+        except Exception:
+            logger.error("Failed to persist final state of job=%s", job.id, exc_info=True)
+        raise
+    if active is not None:
+        # Keep a reference so the task isn't garbage-collected; shutdown waits on this set.
+        active.add(task)
+        task.add_done_callback(active.discard)
     return {"job_id": job.id, "status": job.status}
 
 
