@@ -94,10 +94,76 @@ async def test_run_search_keyword_mode_returns_fts_results_without_touching_embe
         conn.close()
 
 
+def _seed_chunk(conn, qdrant_id, *, page_start=4):
+    """Insert one paper with a single chunks row carrying `qdrant_id`; returns the paper id."""
+    paper_id = save_paper(conn, f"{qdrant_id}.pdf", f"h-{qdrant_id}")
+    save_chunks(
+        conn,
+        paper_id,
+        [
+            {
+                "text": "seeded",
+                "page_start": page_start,
+                "page_end": page_start,
+                "chunk_index": 0,
+                "qdrant_id": qdrant_id,
+                "token_count": 1,
+            }
+        ],
+    )
+    return paper_id
+
+
+async def _run_vector_search(temp_db, search_results):
+    return await run_search(
+        temp_db,
+        _make_embedder(),
+        _make_vector_store(search_results=search_results),
+        q="q",
+        mode="vector",
+        limit=10,
+        paper_id=None,
+        snippet_length=200,
+        nuggets_per_chunk=3,
+        nugget_embed_weight=0.7,
+    )
+
+
+@pytest.mark.anyio
+async def test_run_search_vector_mode_drops_points_without_chunks_row(temp_db, caplog):
+    """A Qdrant point left behind by a failed compensation has no chunks row; vector mode must not return it (#1030)."""
+    conn = get_connection(temp_db)
+    try:
+        paper_id = _seed_chunk(conn, "q-live", page_start=7)
+        result = await _run_vector_search(
+            temp_db,
+            [
+                {"id": "q-orphan", "score": 0.99, "payload": {"paper_id": 99, "chunk_index": 0, "text": "stale"}},
+                {"id": "q-live", "score": 0.8, "payload": {"paper_id": paper_id, "chunk_index": 0, "text": "live"}},
+            ],
+        )
+
+        assert [(r["rank"], r["paper_id"], r["page_start"]) for r in result["results"]] == [(1, paper_id, 7)]
+        assert "q-orphan" in caplog.text
+    finally:
+        conn.close()
+
+
+@pytest.mark.anyio
+async def test_run_search_vector_mode_returns_empty_when_no_point_has_chunks_row(temp_db):
+    result = await _run_vector_search(
+        temp_db,
+        [{"id": "q-orphan", "score": 0.99, "payload": {"paper_id": 99, "chunk_index": 0, "text": "stale"}}],
+    )
+
+    assert result["results"] == []
+
+
 @pytest.mark.anyio
 async def test_run_search_vector_mode_skips_orphan_payload(temp_db):
     conn = get_connection(temp_db)
     try:
+        _seed_chunk(conn, "ok")
         embedder = _make_embedder()
         vector_store = _make_vector_store(
             search_results=[
