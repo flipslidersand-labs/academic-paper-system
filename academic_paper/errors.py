@@ -3,6 +3,8 @@
 import logging
 import sqlite3
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import httpx
@@ -12,6 +14,7 @@ from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedR
 
 from academic_paper.config import get_settings
 from academic_paper.embedder import EmbeddingCountMismatchError, EmbeddingResponseError
+from academic_paper.http_status import is_retryable_status
 from academic_paper.llm import LLMOutputError
 
 logger = logging.getLogger(__name__)
@@ -84,7 +87,7 @@ def _classify_http_status(exc: httpx.HTTPStatusError) -> ErrorInfo:
                 "upstream_auth", 502, "Embedding service rejected authentication (check EMBEDDING_API_KEY)"
             )
         return ErrorInfo("upstream_auth", 502, "Upstream service rejected authentication")
-    if status >= 500 or status == 429:
+    if is_retryable_status(status):
         return ErrorInfo("upstream_unavailable", 503, "Upstream service unavailable")
     return ErrorInfo("upstream_protocol", 502, "Upstream service rejected the request")
 
@@ -100,7 +103,7 @@ def _classify_genai_error(exc: genai_errors.APIError) -> ErrorInfo:
         return ErrorInfo("upstream_protocol", 502, "LLM service rejected the request")
     if code in (401, 403):
         return ErrorInfo("upstream_auth", 502, "LLM service rejected authentication (check GOOGLE_API_KEY)")
-    if code == 429 or 500 <= code < 600:
+    if code < 600 and is_retryable_status(code):  # non-HTTP codes (e.g. 1007) are protocol errors
         return ErrorInfo("upstream_unavailable", 503, "LLM service unavailable")
     return ErrorInfo("upstream_protocol", 502, "LLM service rejected the request")
 
@@ -206,30 +209,19 @@ def _safe_error_message(exc: Exception) -> str:
     return info.public_message
 
 
-class _MappedErrors:
-    """Context manager replacing the per-endpoint ``try/except -> _http_exc_for`` boilerplate (#747).
+@contextmanager
+def mapped_errors(fallback_msg: str, log_msg: str, *log_args: object) -> Iterator[None]:
+    """Replace the per-endpoint try/except -> _http_exc_for boilerplate (#747).
 
-    ``with mapped_errors("Failed to list papers", "Failed to list papers"):`` logs any
-    unexpected exception (``log_msg % log_args``) and re-raises it as the HTTPException
-    ``_http_exc_for(exc, fallback_msg)`` would build. HTTPException and DomainError pass
+    with mapped_errors("Failed to list papers", "Failed to list papers"): logs any
+    unexpected exception (log_msg % log_args) and re-raises it as the HTTPException
+    _http_exc_for(exc, fallback_msg) would build. HTTPException and DomainError pass
     through untouched (the app's DomainError handler maps the latter).
     """
-
-    def __init__(self, fallback_msg: str, log_msg: str, *log_args: object) -> None:
-        self.fallback_msg = fallback_msg
-        self.log_msg = log_msg
-        self.log_args = log_args
-
-    def __enter__(self) -> "_MappedErrors":
-        return self
-
-    def __exit__(self, exc_type, exc, tb) -> bool:
-        if exc is None or not isinstance(exc, Exception) or isinstance(exc, (HTTPException, DomainError)):
-            return False
-        logger.error(self.log_msg, *self.log_args, exc_info=exc)
-        raise _http_exc_for(exc, self.fallback_msg) from exc
-
-
-def mapped_errors(fallback_msg: str, log_msg: str, *log_args: object) -> _MappedErrors:
-    """Build the context manager described on ``_MappedErrors`` (#747)."""
-    return _MappedErrors(fallback_msg, log_msg, *log_args)
+    try:
+        yield
+    except (HTTPException, DomainError):
+        raise
+    except Exception as exc:
+        logger.error(log_msg, *log_args, exc_info=exc)
+        raise _http_exc_for(exc, fallback_msg) from exc
