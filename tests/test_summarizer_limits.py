@@ -22,7 +22,7 @@ def _summarizer(payload: dict) -> RAGSummarizer:
 @pytest.mark.anyio
 @pytest.mark.parametrize("field", _TEXT_FIELDS)
 async def test_text_field_truncated_to_max_chars(field):
-    result = await _summarizer({field: "a" * (MAX_FIELD_CHARS + 1)}).summarize(paper_id=1, file_hash="h")
+    result = await _summarizer({field: "a" * (MAX_FIELD_CHARS + 1)}).summarize(paper_id=1)
     assert len(result[field]) == MAX_FIELD_CHARS
     # other fields untouched
     assert all(result[f] == "" for f in _TEXT_FIELDS if f != field)
@@ -32,21 +32,21 @@ async def test_text_field_truncated_to_max_chars(field):
 @pytest.mark.parametrize("field", _TEXT_FIELDS)
 async def test_text_field_exactly_at_limit_is_unchanged(field):
     value = "b" * MAX_FIELD_CHARS
-    result = await _summarizer({field: value}).summarize(paper_id=1, file_hash="h")
+    result = await _summarizer({field: value}).summarize(paper_id=1)
     assert result[field] == value
 
 
 @pytest.mark.anyio
 async def test_truncation_keeps_prefix_not_suffix():
     value = "H" * MAX_FIELD_CHARS + "TAIL"
-    result = await _summarizer({"objective": value}).summarize(paper_id=1, file_hash="h")
+    result = await _summarizer({"objective": value}).summarize(paper_id=1)
     assert result["objective"] == "H" * MAX_FIELD_CHARS
 
 
 @pytest.mark.anyio
 async def test_keywords_capped_and_leading_ones_kept():
     kws = [f"kw{i}" for i in range(MAX_KEYWORDS + 1)]
-    result = await _summarizer({"keywords": kws}).summarize(paper_id=1, file_hash="h")
+    result = await _summarizer({"keywords": kws}).summarize(paper_id=1)
     assert len(result["keywords"]) == MAX_KEYWORDS
     assert result["keywords"] == kws[:MAX_KEYWORDS]
     assert kws[-1] not in result["keywords"]
@@ -55,7 +55,7 @@ async def test_keywords_capped_and_leading_ones_kept():
 @pytest.mark.anyio
 async def test_keywords_exactly_at_limit_unchanged():
     kws = [f"kw{i}" for i in range(MAX_KEYWORDS)]
-    result = await _summarizer({"keywords": kws}).summarize(paper_id=1, file_hash="h")
+    result = await _summarizer({"keywords": kws}).summarize(paper_id=1)
     assert result["keywords"] == kws
 
 
@@ -69,13 +69,13 @@ async def test_keywords_exactly_at_limit_unchanged():
     ],
 )
 async def test_keyword_length_capped(length, expected):
-    result = await _summarizer({"keywords": ["k" * length]}).summarize(paper_id=1, file_hash="h")
+    result = await _summarizer({"keywords": ["k" * length]}).summarize(paper_id=1)
     assert [len(k) for k in result["keywords"]] == [expected]
 
 
 @pytest.mark.anyio
 async def test_dict_field_serialized_as_json_keeping_non_ascii():
-    result = await _summarizer({"objective": {"a": "日本語"}}).summarize(paper_id=1, file_hash="h")
+    result = await _summarizer({"objective": {"a": "日本語"}}).summarize(paper_id=1)
     assert result["objective"] == '{"a": "日本語"}'
     assert "\\u" not in result["objective"]
 
@@ -93,7 +93,7 @@ async def test_no_embedder_qdrant_404_propagates_without_db_fallback():
         patch.object(summarizer, "_chunks_from_db") as chunks_from_db,
         pytest.raises(UnexpectedResponse) as ei,
     ):
-        await summarizer.summarize(paper_id=1, file_hash="h")
+        await summarizer.summarize(paper_id=1)
     assert ei.value.status_code == 404
     chunks_from_db.assert_not_called()
     llm.generate.assert_not_called()

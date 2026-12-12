@@ -119,9 +119,7 @@ async def generate_summary(paper_id: int, force: bool, llm, summarizer) -> dict:
     with mapped_errors("Summarization failed: check LLM availability", "Summarization error for paper_id=%s", paper_id):
         with tracer.start_as_current_span("summarize") as span:
             span.set_attribute("paper_id", paper_id)
-            summary = await summarizer.summarize(
-                paper_id, paper["file_hash"], title=paper.get("title"), file_name=paper.get("file_name")
-            )
+            summary = await summarizer.summarize(paper_id, title=paper.get("title"), file_name=paper.get("file_name"))
 
         model = llm.display_name
 
@@ -189,7 +187,7 @@ def _select_unsummarized() -> list:
     with db_connection(get_settings().academic_db) as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT p.id, p.file_hash, p.title, p.file_name
+            SELECT p.id, p.title, p.file_name
             FROM papers p
             LEFT JOIN summaries s ON p.id = s.paper_id
             WHERE s.paper_id IS NULL AND p.status = 'indexed'
@@ -223,11 +221,10 @@ async def run_summarize_all(job_id: str, summarizer, llm, job_store) -> None:
 
         for row in rows:
             paper_id = row[0]
-            file_hash = row[1]
             row_title = row["title"]
             row_file_name = row["file_name"]
             try:
-                summary = await summarizer.summarize(paper_id, file_hash, title=row_title, file_name=row_file_name)
+                summary = await summarizer.summarize(paper_id, title=row_title, file_name=row_file_name)
                 await asyncio.to_thread(_save_summary_row, paper_id, model, summary)
                 job.processed += 1
             except Exception as e:
