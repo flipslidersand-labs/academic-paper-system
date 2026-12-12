@@ -75,8 +75,7 @@ async def ingest_paper(
         file_name = ingest_service.sanitize_file_name(file.filename)
 
         try:
-            paper_id = await asyncio.to_thread(
-                ingest_service.register_paper,
+            paper_id = await ingest_service.register_paper_async(
                 file_name,
                 file_hash,
                 lambda: {
@@ -86,6 +85,7 @@ async def ingest_paper(
                     "published_date": published_date or None,
                     "source": _sanitize_text(source),
                 },
+                vector_store=vector_store,
             )
         except ingest_service.DuplicatePaperError as dup:
             raise HTTPException(status_code=409, detail=_DUPLICATE_DETAIL[dup.status])
