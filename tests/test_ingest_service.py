@@ -63,7 +63,7 @@ async def test_pipeline_no_text_raises_value_error():
 
 
 @_sync
-async def test_pipeline_db_failure_compensates_qdrant():
+async def test_pipeline_db_failure_leaves_qdrant_compensation_to_caller():
     embedder, store = _deps()
     with (
         patch.object(svc, "extract_text", return_value=_PAGES),
@@ -73,7 +73,8 @@ async def test_pipeline_db_failure_compensates_qdrant():
         pytest.raises(sqlite3.OperationalError),
     ):
         await svc.ingest_pipeline("/x.pdf", 3, "h", "f.pdf", embedder=embedder, vector_store=store)
-    store.adelete_by_paper_id.assert_awaited_once_with(3)
+    # ingest_and_wait / run_ingest delete via compensate_qdrant (#1033); the pipeline must not.
+    store.adelete_by_paper_id.assert_not_called()
 
 
 @_sync
@@ -591,7 +592,7 @@ async def test_ingest_write_is_atomic_when_status_update_fails(temp_db, override
     assert _count(temp_db, "chunks") == 0
     assert _count(temp_db, "chunks_fts_docsize") == 0
     assert _paper_status(temp_db, paper_id) != "indexed"
-    store.adelete_by_paper_id.assert_awaited_once_with(paper_id)
+    store.adelete_by_paper_id.assert_not_called()  # the caller compensates (#1033)
 
 
 @_sync

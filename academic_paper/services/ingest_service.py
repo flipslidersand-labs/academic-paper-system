@@ -220,28 +220,22 @@ async def ingest_pipeline(
                 conn.rollback()
                 raise
 
+    # Thousands of chunk INSERTs (+ FTS) must not block the event loop (#855).
+    # Keep a reference and shield it: cancelling the await does not stop the worker
+    # thread, so on cancellation wait for the write to settle before re-raising. That
+    # way compensation (mark_paper_failed / compensate_qdrant) always runs after the
+    # 'indexed' write is committed, never before it.
+    # A failed write only re-raises: the caller (ingest_and_wait / run_ingest) deletes the
+    # orphaned Qdrant vectors via compensate_qdrant so the paper can be re-ingested (#145).
+    # Deleting here too ran the delete twice per failure (#1033).
+    fut = asyncio.ensure_future(asyncio.to_thread(_write))
     try:
-        # Thousands of chunk INSERTs (+ FTS) must not block the event loop (#855).
-        # Keep a reference and shield it: cancelling the await does not stop the worker
-        # thread, so on cancellation wait for the write to settle before re-raising. That
-        # way compensation (mark_paper_failed / compensate_qdrant) always runs after the
-        # 'indexed' write is committed, never before it.
-        fut = asyncio.ensure_future(asyncio.to_thread(_write))
-        try:
-            await _await_settled(fut, f"DB write for paper_id={paper_id}")
-        except asyncio.CancelledError as exc:
-            if not fut.cancelled() and fut.exception() is None:
-                # The write committed before the cancel surfaced: tell run_ingest so the
-                # job's error can say the paper is indexed (#878).
-                raise CancelledAfterIndexed() from exc
-            raise
-    except Exception:
-        # Qdrant upsert succeeded but DB write failed — compensate by deleting
-        # the orphaned vectors so the paper can be re-ingested (#145).
-        try:
-            await vector_store.adelete_by_paper_id(paper_id)
-        except Exception as qdrant_exc:
-            logger.error("Qdrant compensation delete failed for paper_id=%s: %s", paper_id, qdrant_exc)
+        await _await_settled(fut, f"DB write for paper_id={paper_id}")
+    except asyncio.CancelledError as exc:
+        if not fut.cancelled() and fut.exception() is None:
+            # The write committed before the cancel surfaced: tell run_ingest so the
+            # job's error can say the paper is indexed (#878).
+            raise CancelledAfterIndexed() from exc
         raise
 
     return len(chunks_list)
@@ -341,8 +335,8 @@ async def ingest_and_wait(
         raise  # re-raise the original CancelledError, not the compensation failure
     except Exception:
         logger.exception("Synchronous ingest failed for paper_id=%s", paper_id)
-        # ingest_pipeline already compensates Qdrant on save_chunks failure;
-        # compensate here for embed/upsert errors that leave no Qdrant data.
+        # ingest_pipeline compensates nothing itself: delete Qdrant vectors here, once, for
+        # every failure (embed / upsert / DB write) (#1033).
         await _compensate_failed_ingest(vector_store, paper_id)
         raise
 

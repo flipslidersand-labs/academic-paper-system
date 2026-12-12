@@ -23,7 +23,6 @@ from academic_paper.db import (
     db_connection,
     init_db,
     list_paper_ids_by_status,
-    update_paper_status,
 )
 from academic_paper.embedder import EmbedderClient
 from academic_paper.errors import DomainError, classify_error, mapped_errors
@@ -33,6 +32,7 @@ from academic_paper.logging_config import configure_logging
 from academic_paper.routers.jobs import router as jobs_router
 from academic_paper.routers.papers import router as papers_router
 from academic_paper.routers.summary import router as summary_router
+from academic_paper.services.ingest_service import compensate_qdrant, mark_paper_failed
 from academic_paper.services.search_service import SEARCH_MODES, run_search
 from academic_paper.services.summary_service import chunks_from_db
 from academic_paper.summarizer import RAGSummarizer
@@ -81,20 +81,13 @@ async def _cleanup_orphaned_ingests(app: FastAPI) -> None:
             with db_connection(get_settings().academic_db) as conn:
                 return list_paper_ids_by_status(conn, "pending")
 
-        def _mark_failed(pid: int) -> None:
-            with db_connection(get_settings().academic_db) as conn:
-                update_paper_status(conn, pid, "failed")
-
         stuck_ids = await asyncio.to_thread(_list_stuck)
         if not stuck_ids:
             return
         logger.warning("Startup: found %d papers stuck in 'pending'; cleaning up Qdrant vectors", len(stuck_ids))
         for paper_id in stuck_ids:
-            try:
-                await app.state.vector_store.adelete_by_paper_id(paper_id)
-            except Exception as exc:
-                logger.warning("Startup cleanup: Qdrant delete failed for paper_id=%s: %s", paper_id, exc)
-            await asyncio.to_thread(_mark_failed, paper_id)
+            await mark_paper_failed(paper_id)
+            await compensate_qdrant(app.state.vector_store, paper_id)
     except Exception as exc:
         logger.warning("Startup cleanup failed (non-fatal): %s", exc)
 
