@@ -2,6 +2,7 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import anyio.from_thread
 import pytest
 from fastapi.testclient import TestClient
 
@@ -17,6 +18,7 @@ from academic_paper.db import (
 )
 from academic_paper.jobs import Job, JobStore, job_store
 from academic_paper.server import app
+from tests.conftest import _wait_for_job
 
 
 @pytest.fixture(autouse=True)
@@ -53,8 +55,11 @@ def client(temp_db, mock_summarizer):
             patch("academic_paper.server.QdrantStore", return_value=mock_qdrant),
             patch("academic_paper.server.get_llm_client", return_value=mock_llm),
             patch("academic_paper.server.RAGSummarizer", return_value=mock_summarizer),
+            # summarize-all runs as an asyncio task (#1054): one loop for the whole test so it outlives the request.
+            anyio.from_thread.start_blocking_portal() as portal,
         ):
             c = TestClient(app)
+            c.portal = portal
             c.app.state.embedder = mock_embedder
             c.app.state.vector_store = mock_qdrant
             c.app.state.llm = mock_llm
@@ -89,7 +94,7 @@ def test_start_summarize_all_no_papers(client):
     assert resp.status_code == 202
     job_id = resp.json()["job_id"]
 
-    job = client.get(f"/jobs/{job_id}").json()
+    job = _wait_for_job(client, job_id)
     assert job["status"] == "done"
     assert job["total"] == 0
     assert job["processed"] == 0
@@ -113,7 +118,7 @@ def test_start_summarize_all_processes_indexed_papers(client, temp_db):
     assert resp.status_code == 202
     job_id = resp.json()["job_id"]
 
-    job = client.get(f"/jobs/{job_id}").json()
+    job = _wait_for_job(client, job_id)
     assert job["status"] == "done"
     assert job["total"] == 1
     assert job["processed"] == 1
@@ -139,7 +144,7 @@ def test_start_summarize_all_skips_already_summarized(client, temp_db):
     assert resp.status_code == 202
     job_id = resp.json()["job_id"]
 
-    job = client.get(f"/jobs/{job_id}").json()
+    job = _wait_for_job(client, job_id)
     assert job["status"] == "done"
     assert job["total"] == 0
     assert job["processed"] == 0
@@ -192,7 +197,7 @@ def test_list_jobs_empty(client):
 
 def test_list_jobs_includes_completed(client):
     """GET /jobs returns all jobs including completed ones."""
-    client.post("/jobs/summarize-all")
+    _wait_for_job(client, client.post("/jobs/summarize-all").json()["job_id"])
 
     resp = client.get("/jobs")
     assert resp.status_code == 200
@@ -245,7 +250,7 @@ def test_summarize_all_records_per_paper_errors(client, temp_db, mock_summarizer
     assert resp.status_code == 202
     job_id = resp.json()["job_id"]
 
-    job = client.get(f"/jobs/{job_id}").json()
+    job = _wait_for_job(client, job_id)
     assert job["status"] == "done"
     assert job["total"] == 2
     assert job["processed"] == 0
@@ -271,7 +276,7 @@ def test_summarize_all_timeout_error_is_named(client, temp_db, mock_summarizer):
     mock_summarizer.summarize = AsyncMock(side_effect=TimeoutError())
 
     job_id = client.post("/jobs/summarize-all").json()["job_id"]
-    job = client.get(f"/jobs/{job_id}").json()
+    job = _wait_for_job(client, job_id)
     assert job["errors"] == [f"paper_id={pid}: TimeoutError"]
 
 
@@ -283,6 +288,7 @@ def test_completed_job_persisted_to_sqlite(client, temp_db):
     resp = client.post("/jobs/summarize-all")
     assert resp.status_code == 202
     job_id = resp.json()["job_id"]
+    _wait_for_job(client, job_id)
 
     conn = get_connection(temp_db)
     rows = load_all_jobs(conn)
