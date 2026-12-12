@@ -94,11 +94,12 @@ class JobStore:
 
     def _load_and_reconcile_jobs(self, db_path: str) -> list[Job]:
         """Synchronous helper for init(): read jobs and reconcile stale in-flight rows."""
-        from academic_paper.db import db_connection, load_all_jobs, upsert_job
+        from academic_paper.db import db_connection, load_startup_jobs, upsert_job
 
         jobs: list[Job] = []
         with db_connection(db_path) as conn:
-            for row in load_all_jobs(conn):
+            # Only the newest finished rows are read: older ones would be evicted right away (#1056).
+            for row in load_startup_jobs(conn, self._max_finished_jobs):
                 job = Job.from_row(row)
                 if job.status in ("pending", "running"):
                     # finish_failed sets finished_at together with status so the job is eligible
