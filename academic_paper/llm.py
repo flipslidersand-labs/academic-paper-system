@@ -17,8 +17,6 @@ _GEMINI_RETRYABLE = (
 )
 _OLLAMA_RETRYABLE = (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError)
 
-GEMINI_MODEL = "gemini-2.0-flash"  # default for settings.gemini_model
-
 
 class LLMOutputError(ValueError):
     """Raised when the upstream LLM returns an empty, unparsable or malformed reply.
@@ -139,7 +137,6 @@ class OllamaClient(BaseLLMClient):
         base_url: str | None = None,
         model: str | None = None,
         client: httpx.AsyncClient | None = None,
-        owns_client: bool = False,
     ):
         """Initialize Ollama client.
 
@@ -148,21 +145,14 @@ class OllamaClient(BaseLLMClient):
             model: Model name. If None, uses settings.ollama_model
             client: Injected persistent AsyncClient (managed by lifespan).
                     If None, a per-call client is created as fallback (tests /
-                    direct instantiation without lifespan).
-            owns_client: If True, aclose() closes ``client``. Default False:
-                    an injected client is closed by whoever injected it (#498).
+                    direct instantiation without lifespan). aclose() never closes
+                    it: whoever injected it closes it (#498).
         """
         settings = get_settings()
         self.base_url = base_url or settings.ollama_url
         self.model = model or settings.ollama_model
         # Persistent client injected from lifespan; None → per-call fallback.
         self._client = client
-        self._owns_client = owns_client
-
-    async def aclose(self) -> None:
-        """Close the HTTP client only if this instance owns it (#498)."""
-        if self._owns_client and self._client is not None:
-            await self._client.aclose()
 
     @property
     def display_name(self) -> str:

@@ -309,15 +309,6 @@ async def test_ollama_client_aclose_does_not_close_injected_client():
     http.aclose.assert_not_awaited()
 
 
-@pytest.mark.anyio
-async def test_ollama_client_aclose_closes_owned_client():
-    """A client the instance owns is closed by aclose() (#498)."""
-    http = MagicMock(spec=httpx.AsyncClient)
-    http.aclose = AsyncMock()
-    await OllamaClient(client=http, owns_client=True).aclose()
-    http.aclose.assert_awaited_once()
-
-
 def test_get_llm_client_injects_http_client_into_ollama():
     """get_llm_client(http_client=...) builds OllamaClient with the injected client, not owned (#498)."""
     http = MagicMock(spec=httpx.AsyncClient)
@@ -325,7 +316,6 @@ def test_get_llm_client_injects_http_client_into_ollama():
         client = get_llm_client(http_client=http)
     assert isinstance(client, OllamaClient)
     assert client._client is http
-    assert client._owns_client is False
 
 
 def test_get_llm_client_returns_none_when_no_config(monkeypatch):

@@ -1684,7 +1684,6 @@ def test_lifespan_injected_ollama_client_closed_exactly_once(temp_db):
     ):
         with TestClient(app) as c:
             assert c.app.state.llm._client is http
-            assert c.app.state.llm._owns_client is False
 
     # embed_client is also created via the patched AsyncClient, so it shares this mock;
     # one close each (embed + ollama) = 2, never 3 (no extra close from llm.aclose()).
