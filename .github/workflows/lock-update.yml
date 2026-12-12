@@ -3,6 +3,13 @@ name: Lock Update
 # requirements.lock / requirements-dev.lock を週次で --upgrade し、差分があれば PR を作る (#521)。
 # GITHUB_TOKEN で作った PR / push は CI を起動しないため、PR 作成後に
 # `gh workflow run ci.yml` (workflow_dispatch) で CI を明示起動する。
+#
+# 権限境界 (#1036): 依存解決 (resolve) と書き込み (publish) を別ジョブに分ける。
+# pip-compile は sdist しか無い依存のメタデータを得るためにビルドバックエンドを実行する (PyPI 由来のコード)。
+# 同じジョブに書き込みトークンがあると、そのコードが .git/hooks に仕込んで後の git commit 経由で
+# トークンを読める。persist-credentials: false は .git/config から消すだけで、ステップ間の境界にならない。
+# resolve は contents: read だけ。publish へは lock 2 ファイルだけをアーティファクトで渡し、
+# publish はパッケージを一切インストール・実行せず、commit・push・PR 作成だけを行う。
 
 on:
   schedule:
@@ -14,20 +21,20 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
-  pull-requests: write
-  actions: write
+  contents: read
 
 env:
   BRANCH: chore/update-requirements-lock
   PIP_TOOLS_VERSION: "7.6.2"
 
 jobs:
-  update:
+  resolve:
     runs-on: ${{ vars.GATE_RUNNER }}
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
     steps:
-      # pip-compile が PyPI の依存を解決する間、書き込み権限のトークンを .git/config に残さない。
-      # トークンは push のステップだけが、一時的な認証ヘッダーとして使う。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -52,12 +59,50 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Commit, push and open PR
+      # 渡すのは lock 2 ファイルだけ (作業ツリー全体は渡さない)。
+      - name: Upload lock files
         if: steps.diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: lock-files
+          path: |
+            requirements.lock
+            requirements-dev.lock
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: resolve
+    if: needs.resolve.outputs.changed == 'true'
+    runs-on: ${{ vars.GATE_RUNNER }}
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      # 書き込みトークンを .git/config に残さない。トークンは push のステップだけが、
+      # 一時的な認証ヘッダーとして使う。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Download lock files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: lock-files
+
+      - name: Commit, push and open PR
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # 受け取った lock 以外が作業ツリーに現れていないこと。
+          unexpected="$(git status --porcelain | grep -v -E '^ M requirements(-dev)?\.lock$' || true)"
+          if [ -n "$unexpected" ]; then
+            echo "::error::unexpected changes in the working tree:"
+            echo "$unexpected"
+            exit 1
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$BRANCH"
