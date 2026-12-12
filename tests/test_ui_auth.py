@@ -84,12 +84,22 @@ def test_ui_csp_matches_index_html_734(temp_db):
     assert "default-src 'self'" in csp
     assert "connect-src 'self'" in csp
     html = INDEX.read_text(encoding="utf-8")
-    # Only the CDN Alpine script is external; allow-listed host must be exactly that.
-    assert set(re.findall(r'<script[^>]*\bsrc="(https?://[^"/]+)', html)) == {"https://cdn.jsdelivr.net"}
-    assert "https://cdn.jsdelivr.net" in csp
-    # Every inline <script> block is allowed by hash (no 'unsafe-inline' for scripts).
+    # Alpine is vendored (CSP build): no external script host, no 'unsafe-eval' (#1037).
+    assert not re.findall(r'<script[^>]*\bsrc="https?://', html)
+    assert "jsdelivr" not in csp
     script_src = next(d for d in csp.split(";") if d.strip().startswith("script-src"))
+    assert "'unsafe-eval'" not in script_src
     assert "'unsafe-inline'" not in script_src
+    # Every inline <script> block is allowed by hash; nothing else besides 'self'.
+    hashes = []
     for body in re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, flags=re.S):
         digest = base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
-        assert f"'sha256-{digest}'" in script_src
+        hashes.append(f"'sha256-{digest}'")
+    assert script_src.split()[1:] == ["'self'", *hashes]
+
+
+def test_ui_serves_vendored_alpine_csp_build_1037(temp_db):
+    client = _client(temp_db)
+    r = client.get("/ui/vendor/alpine-csp.min.js")
+    assert r.status_code == 200
+    assert b"Alpine" in r.content
