@@ -540,6 +540,91 @@ async def test_summarize_falls_back_to_db_on_qdrant_timeout(override_settings):
     mock_db.assert_called_once_with(1, 5)
 
 
+def _store_with_flaky_query(monkeypatch, query_points):
+    """Real QdrantStore (so the real retry loop runs) whose client.query_points is `query_points`."""
+    from unittest.mock import patch
+
+    from academic_paper import vector_store
+
+    real_with_retry = vector_store.with_retry
+    # Shrink only the backoff so the test does not spend real seconds between attempts.
+    monkeypatch.setattr(vector_store, "with_retry", lambda fn, **kw: real_with_retry(fn, **{**kw, "base_delay": 0.001}))
+    with patch("academic_paper.vector_store.QdrantClient") as mock_client_cls:
+        mock_client_cls.return_value.query_points.side_effect = query_points
+        return vector_store.QdrantStore(url="http://test", collection="c")
+
+
+@pytest.mark.anyio
+async def test_summarize_qdrant_timeout_is_not_retried_and_falls_back(override_settings, monkeypatch):
+    """A timeout-type failure runs asearch once, then degrades to DB without retrying (#1057).
+
+    qdrant_timeout wraps the whole retry loop, so once one attempt has timed out the deadline is
+    spent and with_retry stops instead of making attempts 2 and 3. Intended behaviour.
+    """
+    import time
+    from unittest.mock import patch
+
+    import httpx
+    from qdrant_client.http.exceptions import ResponseHandlingException
+
+    override_settings(qdrant_timeout=0.05)
+    attempts = []
+
+    def _slow_timeout(**kwargs):
+        attempts.append(1)
+        time.sleep(0.2)  # outlives qdrant_timeout, then fails like an httpx timeout
+        raise ResponseHandlingException(httpx.ReadTimeout("slow"))
+
+    store = _store_with_flaky_query(monkeypatch, _slow_timeout)
+    mock_llm = AsyncMock()
+    mock_llm.generate.return_value = json.dumps(
+        {"objective": "o", "method": "m", "results": "r", "limitations": "l", "keywords": ["k"]}
+    )
+    mock_embedder = AsyncMock()
+    mock_embedder.embed_single.return_value = [0.1] * 768
+    summarizer = RAGSummarizer(mock_llm, store, embedder=mock_embedder)
+    with patch.object(
+        summarizer, "_chunks_from_db", return_value=[{"payload": {"page_start": 1, "text": "db text"}}]
+    ) as mock_db:
+        result = await summarizer.summarize(paper_id=1, title="Test")
+        await asyncio.sleep(0.4)  # let the abandoned worker thread finish its (only) attempt
+
+    assert "objective" in result
+    mock_db.assert_called_once_with(1, 5)
+    assert len(attempts) == 1
+
+
+@pytest.mark.anyio
+async def test_summarize_qdrant_fast_failure_is_retried_three_times(monkeypatch):
+    """Contrast to the timeout case: a quick 5xx uses all 3 attempts, then falls back (#1057)."""
+    from unittest.mock import patch
+
+    from qdrant_client.http.exceptions import UnexpectedResponse
+
+    attempts = []
+
+    def _fast_5xx(**kwargs):
+        attempts.append(1)
+        raise UnexpectedResponse(status_code=503, reason_phrase="Service Unavailable", content=b"", headers={})
+
+    store = _store_with_flaky_query(monkeypatch, _fast_5xx)
+    mock_llm = AsyncMock()
+    mock_llm.generate.return_value = json.dumps(
+        {"objective": "o", "method": "m", "results": "r", "limitations": "l", "keywords": ["k"]}
+    )
+    mock_embedder = AsyncMock()
+    mock_embedder.embed_single.return_value = [0.1] * 768
+    summarizer = RAGSummarizer(mock_llm, store, embedder=mock_embedder)
+    with patch.object(
+        summarizer, "_chunks_from_db", return_value=[{"payload": {"page_start": 1, "text": "db text"}}]
+    ) as mock_db:
+        result = await summarizer.summarize(paper_id=1, title="Test")
+
+    assert "objective" in result
+    mock_db.assert_called_once_with(1, 5)
+    assert len(attempts) == 3
+
+
 @pytest.mark.anyio
 async def test_summarize_no_embedder_falls_back_to_db_on_qdrant_error():
     """Without an embedder, Qdrant failures must also fall back to DB chunk order (#267).

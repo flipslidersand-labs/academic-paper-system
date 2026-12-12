@@ -157,6 +157,11 @@ class RAGSummarizer:
             # asyncio.TimeoutError is a TimeoutError, already covered by
             # QDRANT_UNAVAILABLE_ERRORS below — bounds a hung Qdrant
             # connection that never raises its own error (#237).
+            # This single deadline wraps the whole asearch() retry loop (3 attempts), not one
+            # attempt. If one attempt fails by timing out, the outer deadline has expired too,
+            # so the remaining attempts are not run (with_retry sees the cancel and stops):
+            # we degrade straight to the DB fallback. This is intended (#1057). A fast failure
+            # (e.g. a 5xx) still gets all 3 attempts within the deadline.
             results = await asyncio.wait_for(
                 self.qdrant.asearch(
                     query_vector=query_vector,
