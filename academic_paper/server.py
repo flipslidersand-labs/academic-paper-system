@@ -8,6 +8,7 @@ import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import Depends, FastAPI, Query, Request
@@ -240,7 +241,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/health")
     async def health():
         """Qdrant / embedding-svc 疎通チェック。全アップストリーム障害時は HTTP 503 を返す (#195)。"""
-        status = {"qdrant": "ok", "embedding_svc": "ok", "embedding_svc_reason": "ok"}
+        status = {"qdrant": "ok", "embedding_svc": "ok"}
         overall = "ok"
 
         try:
@@ -253,13 +254,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await app.state.embedder.health()
         except Exception as exc:
             status["embedding_svc"] = "error"
-            # Distinguish a rejected key (hybrid/ingest dead) from an unreachable host (#793).
+            # Distinguish a rejected key (hybrid/ingest dead) from an unreachable host (#793). /health is
+            # unauthenticated, so the reason goes to the log only, not the response body (#1037).
             if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403):
-                status["embedding_svc_reason"] = "unauthorized"
+                reason = "unauthorized"
             elif isinstance(exc, httpx.TransportError):
-                status["embedding_svc_reason"] = "unreachable"
+                reason = "unreachable"
             else:
-                status["embedding_svc_reason"] = "error"
+                reason = "error"
+            logger.warning("/health: embedding-svc check failed (reason=%s)", reason)
             overall = "degraded"
 
         http_status = 503 if overall == "degraded" else 200
@@ -287,7 +290,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def _security_headers(request: Request, call_next):
         """nosniff / frame / referrer headers on every response; CSP on the /ui shell (#734)."""
-        response = await call_next(request)
+        if _is_cross_origin_write(request):
+            response = JSONResponse(status_code=403, content={"detail": "Cross-origin request refused"})
+        else:
+            response = await call_next(request)
         for name, value in _SECURITY_HEADERS.items():
             response.headers.setdefault(name, value)
         path = request.url.path
@@ -300,6 +306,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.mount("/ui", StaticFiles(directory=str(_frontend_dir), html=True), name="ui")
 
     return app
+
+
+def _is_cross_origin_write(request: Request) -> bool:
+    """True for a state-changing request whose Origin differs from Host while no API key is configured.
+
+    With AUTH_DISABLED a malicious page could fire a preflight-free multipart POST at loopback. Browsers
+    always send Origin on such requests; non-browser clients (curl, scripts) send none and pass (#1037).
+    With auth enabled the API key is the credential (a cross-site page cannot set X-API-Key), so skip.
+    """
+    if request.method in ("GET", "HEAD", "OPTIONS") or get_settings().auth_enabled:
+        return False
+    origin = request.headers.get("origin")
+    if origin is None:
+        return False
+    return urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower()
 
 
 def _inline_script_hashes(html: str) -> list[str]:

@@ -493,8 +493,8 @@ def test_search_hybrid_embedding_401_returns_502(client):
     "status,reason",
     [(200, "ok"), (401, "unauthorized"), (403, "unauthorized"), (503, "error"), ("connect", "unreachable")],
 )
-def test_health_embedding_svc_reason(client, status, reason):
-    """/health reports embedding_svc_reason: ok / unauthorized / unreachable / error (#793)."""
+def test_health_embedding_svc_reason(client, caplog, status, reason):
+    """/health never exposes the reason to unauthenticated callers (#1037); it is logged instead (#793)."""
     import httpx as _httpx
 
     client.app.state.vector_store.aping = AsyncMock(return_value=None)
@@ -506,12 +506,54 @@ def test_health_embedding_svc_reason(client, status, reason):
         get.return_value = _mock_embedding_response(status)
     with patch("academic_paper.server.httpx.AsyncClient") as mock_httpx:
         mock_httpx.return_value.__aenter__.return_value.get = get
-        response = client.get("/health")
+        with caplog.at_level(logging.WARNING, logger="academic_paper.server"):
+            response = client.get("/health")
     data = response.json()
-    assert data["embedding_svc_reason"] == reason
+    assert "embedding_svc_reason" not in data
+    assert "unauthorized" not in response.text
+    assert "unreachable" not in response.text
     assert data["embedding_svc"] == ("ok" if reason == "ok" else "error")
     assert response.status_code == (200 if reason == "ok" else 503)
     assert "secret-k" not in response.text
+    logged = " ".join(r.getMessage() for r in caplog.records if r.name == "academic_paper.server")
+    assert (reason in logged) == (reason != "ok")
+
+
+@pytest.fixture
+def noauth_client(client):
+    """The `client` fixture with no API key configured (AUTH_DISABLED mode)."""
+    with (
+        patch.object(get_settings(), "api_key", ""),
+        patch.object(get_settings(), "api_keys", ""),
+        patch.object(get_settings(), "ingest_api_key", ""),
+    ):
+        yield client
+
+
+@pytest.mark.parametrize("origin", ["http://evil.example", "null", "http://testserver:8080"])
+def test_no_auth_mode_rejects_cross_origin_write(noauth_client, origin):
+    """AUTH_DISABLED: a state-changing request from another Origin is refused with 403 (#1037)."""
+    response = noauth_client.post("/papers/ingest", headers={"Origin": origin})
+    assert response.status_code == 403
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+
+
+@pytest.mark.parametrize("headers", [{}, {"Origin": "http://testserver"}])
+def test_no_auth_mode_allows_same_origin_or_non_browser_write(noauth_client, headers):
+    """No Origin (curl, scripts) or a same-origin Origin is not blocked by the Origin check (#1037)."""
+    assert noauth_client.post("/papers/ingest", headers=headers).status_code != 403
+
+
+def test_no_auth_mode_cross_origin_read_not_blocked(noauth_client):
+    """Only state-changing methods are checked; a cross-origin GET is untouched (#1037)."""
+    assert noauth_client.get("/stats", headers={"Origin": "http://evil.example"}).status_code == 200
+
+
+def test_auth_enabled_does_not_apply_origin_check(client):
+    """With an API key configured the key is the credential; the Origin check is not applied (#1037)."""
+    with patch.object(get_settings(), "api_key", "secret-key"):
+        response = client.post("/papers/ingest", headers={"Origin": "http://evil.example", "X-API-Key": "secret-key"})
+    assert response.status_code != 403
 
 
 def test_stats_qdrant_error(client):
