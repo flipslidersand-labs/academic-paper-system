@@ -6,8 +6,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from academic_paper.config import get_settings
-from academic_paper.db import get_connection, save_chunks, save_paper
+from academic_paper.db import get_connection, save_chunks, save_paper, update_paper_status
 from academic_paper.server import app
+
+
+def _save_indexed(conn, file_name, file_hash):
+    """save_paper + status=indexed: POST /summary only serves indexed papers (#1031)."""
+    pid = save_paper(conn, file_name, file_hash)
+    update_paper_status(conn, pid, "indexed")
+    return pid
 
 
 @pytest.fixture
@@ -59,7 +66,7 @@ def test_summary_404_for_missing_paper(client):
 def test_summary_503_when_no_llm(client, temp_db):
     """Test POST /papers/{paper_id}/summary returns 503 when LLM not configured."""
     conn = get_connection(temp_db)
-    paper_id = save_paper(conn, "test.pdf", "hash123")
+    paper_id = _save_indexed(conn, "test.pdf", "hash123")
     save_chunks(conn, paper_id, _make_chunks())
     conn.close()
 
@@ -74,7 +81,7 @@ def test_summary_503_when_no_llm(client, temp_db):
 def test_summary_returns_structured_response(client, temp_db):
     """Test POST /papers/{paper_id}/summary returns structured response."""
     conn = get_connection(temp_db)
-    paper_id = save_paper(conn, "test.pdf", "hash123")
+    paper_id = _save_indexed(conn, "test.pdf", "hash123")
     save_chunks(conn, paper_id, _make_chunks())
     conn.close()
 
@@ -109,7 +116,7 @@ def test_summary_returns_structured_response(client, temp_db):
 def test_summary_cached_on_second_call(client, temp_db):
     """Test POST then GET: generation caches, GET serves cached=True (#140)."""
     conn = get_connection(temp_db)
-    paper_id = save_paper(conn, "test.pdf", "hash123")
+    paper_id = _save_indexed(conn, "test.pdf", "hash123")
     save_chunks(conn, paper_id, _make_chunks())
     conn.close()
 
@@ -147,7 +154,7 @@ def test_summary_cached_on_second_call(client, temp_db):
 def test_summary_force_regenerate(client, temp_db):
     """Test POST /papers/{paper_id}/summary?force=true bypasses cache."""
     conn = get_connection(temp_db)
-    paper_id = save_paper(conn, "force.pdf", "hash_force")
+    paper_id = _save_indexed(conn, "force.pdf", "hash_force")
     save_chunks(
         conn,
         paper_id,
@@ -194,7 +201,7 @@ def test_summary_force_regenerate(client, temp_db):
 def test_summary_ollama_model_naming(client, temp_db):
     """Test POST /papers/{paper_id}/summary returns 'ollama/<model>' for OllamaClient."""
     conn = get_connection(temp_db)
-    paper_id = save_paper(conn, "ollama.pdf", "hash_ollama")
+    paper_id = _save_indexed(conn, "ollama.pdf", "hash_ollama")
     save_chunks(
         conn,
         paper_id,
@@ -234,7 +241,7 @@ def test_summary_ollama_model_naming(client, temp_db):
 def test_summary_error_returns_400(client, temp_db):
     """Test POST /papers/{paper_id}/summary returns 400 when summarization raises."""
     conn = get_connection(temp_db)
-    paper_id = save_paper(conn, "err.pdf", "hash_err")
+    paper_id = _save_indexed(conn, "err.pdf", "hash_err")
     save_chunks(
         conn,
         paper_id,
@@ -267,7 +274,7 @@ def test_summary_error_returns_400(client, temp_db):
 def test_summary_503_when_summarizer_none(client, temp_db):
     """Test POST /papers/{paper_id}/summary returns 503 when LLM is set but summarizer is None."""
     conn = get_connection(temp_db)
-    paper_id = save_paper(conn, "test.pdf", "hash_no_sum")
+    paper_id = _save_indexed(conn, "test.pdf", "hash_no_sum")
     save_chunks(conn, paper_id, _make_chunks())
     conn.close()
 
@@ -300,7 +307,7 @@ def test_summary_timeout_returns_504(client, temp_db):
     """Regression (#423): summarizer.summarize timing out (builtin TimeoutError from
     asyncio.wait_for, #237/#269) must map to 504, not an opaque unclassified 500."""
     conn = get_connection(temp_db)
-    paper_id = save_paper(conn, "timeout.pdf", "hash_timeout")
+    paper_id = _save_indexed(conn, "timeout.pdf", "hash_timeout")
     save_chunks(conn, paper_id, _make_chunks())
     conn.close()
 

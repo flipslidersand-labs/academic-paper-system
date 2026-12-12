@@ -234,7 +234,8 @@ async def test_summarize_raises_when_no_chunks():
     mock_qdrant = MagicMock()
     mock_qdrant.asearch = AsyncMock(return_value=[])
 
-    summarizer = RAGSummarizer(mock_llm, mock_qdrant)
+    # Qdrant empty -> DB fallback (#1031); the DB has no chunks either.
+    summarizer = RAGSummarizer(mock_llm, mock_qdrant, chunk_loader=lambda paper_id, top_k: [])
     with pytest.raises(NoUsableContentError, match="No chunks found"):
         await summarizer.summarize(paper_id=1, file_hash="abc")
 

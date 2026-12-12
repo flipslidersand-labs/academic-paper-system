@@ -8,8 +8,8 @@ import pytest
 from fastapi import HTTPException
 
 from academic_paper.config import get_settings
-from academic_paper.db import get_connection, save_paper
-from academic_paper.errors import NotConfiguredError, NotFoundError
+from academic_paper.db import get_connection, get_summary, save_paper, save_summary, update_paper_status
+from academic_paper.errors import NotConfiguredError, NotFoundError, classify_error
 from academic_paper.services.summary_service import generate_summary, get_cached_summary
 
 SUMMARY = {"objective": "o", "method": "m", "results": "r", "limitations": "l", "keywords": ["k"]}
@@ -25,6 +25,7 @@ def _db(temp_db):
 def paper_id(_db):
     conn = get_connection(_db)
     pid = save_paper(conn, "p.pdf", "h618")
+    update_paper_status(conn, pid, "indexed")  # generate_summary only serves indexed papers (#1031)
     conn.close()
     return pid
 
@@ -76,6 +77,37 @@ def test_force_regenerates(paper_id, llm, summarizer):
 def test_missing_paper_404(llm, summarizer):
     with pytest.raises(NotFoundError):
         _generate(999, False, llm, summarizer)
+
+
+@pytest.mark.parametrize("status", ["pending", "failed"])
+@pytest.mark.parametrize("force", [False, True])
+def test_non_indexed_paper_404_without_summarizing(_db, llm, summarizer, status, force):
+    """#1031: pending/failed papers are rejected (404 via NotFoundError), not a 500 from the summarizer."""
+    conn = get_connection(_db)
+    pid = save_paper(conn, "np.pdf", f"h1031-{status}-{force}")
+    if status != "pending":
+        update_paper_status(conn, pid, status)
+    conn.close()
+
+    with pytest.raises(NotFoundError, match="not indexed") as ei:
+        _generate(pid, force, llm, summarizer)
+
+    assert classify_error(ei.value).status == 404
+    summarizer.summarize.assert_not_awaited()
+    conn = get_connection(_db)
+    assert get_summary(conn, pid) is None
+    conn.close()
+
+
+def test_non_indexed_paper_ignores_existing_cached_summary(_db, llm, summarizer):
+    """#1031: a summary saved in the pending window is not served for a non-indexed paper."""
+    conn = get_connection(_db)
+    pid = save_paper(conn, "win.pdf", "h1031-window")
+    save_summary(conn, pid, "m", SUMMARY)
+    conn.close()
+
+    with pytest.raises(NotFoundError, match="not indexed"):
+        _generate(pid, False, llm, summarizer)
 
 
 def test_llm_none_503(paper_id, summarizer):
