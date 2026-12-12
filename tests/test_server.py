@@ -782,7 +782,10 @@ def test_ingest_async_job_failed_when_paper_status_update_raises(client):
 
     with (
         patch("academic_paper.services.ingest_service.extract_text") as mock_extract,
-        patch("academic_paper.server.update_paper_status", side_effect=sqlite3.OperationalError("database is locked")),
+        patch(
+            "academic_paper.services.ingest_service.update_paper_status",
+            side_effect=sqlite3.OperationalError("database is locked"),
+        ),
     ):
         mock_extract.return_value = []  # triggers the "No text extracted" failure path
         response = client.post(
@@ -1755,7 +1758,7 @@ async def test_cleanup_orphaned_ingests_marks_failed_when_qdrant_delete_raises(t
     ]
     check.close()
     assert statuses == ["failed", "failed"]
-    assert caplog.text.count("Qdrant delete failed") == len(paper_ids)
+    assert caplog.text.count("Qdrant compensation delete failed") == len(paper_ids)
 
 
 @pytest.mark.anyio
