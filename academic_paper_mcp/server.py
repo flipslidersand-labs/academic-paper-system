@@ -67,7 +67,11 @@ async def _get(client: httpx.AsyncClient, request: Request, *, what: str) -> Any
     kind = classify_status(response.status_code)
     if kind is not None:
         raise ToolError(error_message(what, kind, response.status_code))
-    return response.json()
+    try:
+        return response.json()
+    except ValueError:
+        # A 200 that is not JSON (e.g. a proxy's HTML page); same handling as the CLI.
+        raise ToolError(f"{what}: the paper API returned an unreadable response") from None
 
 
 def build_server(client: httpx.AsyncClient | None = None) -> MCPServer:
