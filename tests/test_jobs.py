@@ -806,3 +806,65 @@ def test_upsert_job_updates_existing_row_but_keeps_started_at(temp_db):
         row = load_job(conn, "j")
     assert (row["status"], row["finished_at"], row["kind"]) == ("done", 5.0, "k")
     assert row["started_at"] == 1.0  # set on insert only, as before
+
+
+# --- Job state transition methods (#959) ---
+
+
+def test_start_sets_running_and_total():
+    job = Job(id="j", status="pending")
+    job.start(1)
+    assert (job.status, job.total, job.finished_at) == ("running", 1, None)
+
+
+def test_start_total_defaults_to_zero():
+    job = Job(id="j", status="pending")
+    job.start()
+    assert (job.status, job.total) == ("running", 0)
+
+
+def test_mark_done_sets_finished_at():
+    job = Job(id="j", status="running")
+    job.finish_ok()
+    assert job.status == "done"
+    assert job.finished_at is not None
+
+
+def test_mark_done_keeps_existing_finished_at():
+    job = Job(id="j", status="running", finished_at=5.0)
+    job.finish_ok()
+    assert (job.status, job.finished_at) == ("done", 5.0)
+
+
+def test_mark_failed_sets_status_and_finished_at_together():
+    job = Job(id="j", status="running")
+    job.finish_failed("boom")
+    assert job.status == "failed"
+    assert job.finished_at is not None
+    assert job.errors == ["boom"]
+    assert job.failed == 1
+
+
+def test_mark_failed_keeps_existing_finished_at():
+    job = Job(id="j", status="running", finished_at=5.0)
+    job.finish_failed("boom")
+    assert (job.status, job.finished_at) == ("failed", 5.0)
+
+
+def test_mark_failed_count_zero_leaves_failed_counter_and_appends_to_errors():
+    job = Job(id="j", status="running", failed=2, errors=["paper_id=1: x"])
+    job.finish_failed("job-level", count=0)
+    assert job.failed == 2
+    assert job.errors == ["paper_id=1: x", "job-level"]
+
+
+def test_job_state_transitions_are_not_written_directly_by_callers():
+    """The ingest / summarize-all / startup-reconcile callers go through Job methods (#959)."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent / "academic_paper"
+    pattern = re.compile(r"\bjob\.(status|finished_at)\s*=(?!=)")
+    for rel in ("services/ingest_service.py", "services/summary_service.py", "jobs.py"):
+        hits = [ln for ln in (root / rel).read_text().splitlines() if pattern.search(ln)]
+        assert hits == [], f"{rel}: {hits}"

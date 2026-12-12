@@ -319,13 +319,16 @@ pytest tests/ --cov=academic_paper --cov-report=html
 - `test_collect_common.py` — `scripts/_collect_common.py` の共通ヘルパー
 - `test_collect_scripts.py` — 各コレクタースクリプトの fetch/parse ロジック
 - `test_arxiv_collect.py` — `scripts/arxiv_collect.py` のウォーターマーク検証
+- `test_openalex_collect_dry_run.py` — `scripts/openalex_collect.py` の `--dry-run` が ingest も summary 書き込みもしないこと
 - `test_ingest_client.py` — `scripts/ingest_client.py` の認証ヘッダー
 - `test_config.py` — 設定値のプレースホルダー URL 拒否
 - `test_hybrid.py` — ハイブリッド検索 RRF マージ
 - `test_cli_utils.py` — `scripts/cli_utils.py` の argparse バリデータ
 - `test_http_client.py` — `academic_paper/http_client.py` の注入/一時 AsyncClient ヘルパー
 - `test_scripts_deps.py` — scripts/ が import するサードパーティ依存の宣言漏れ検出
+- `test_workflow_runners.py` — workflow の `runs-on` が `vars.GATE_RUNNER` のみで、直前のコメント・README と食い違わない (ADR-010)
 - `test_search_service.py` — `academic_paper/services/search_service.py` (FastAPI 非起動の単体テスト)
+- `test_mcp_server.py` — `academic_paper_mcp` (SDK のインメモリクライアントと respx。読み取り専用・エラー文にキー/本文を出さない)
 - `test_auth_keys.py` / `test_auth_scope.py` / `test_ui_auth.py` — API キー・スコープ・UI の認証
 - `test_papers_router.py` / `test_jobs_router.py` / `test_summary_router.py` — `routers/` の各ルート
 - `test_ingest_service.py` / `test_ingest_compensation*.py` — 取り込みパイプラインと失敗時の補償
@@ -401,6 +404,9 @@ academic-paper-system/
 │   │   └── search_service.py # 検索ロジック (FastAPI 非依存)
 │   ├── logging_config.py     # 構造化 JSON ロギング設定
 │   └── telemetry.py          # OpenTelemetry 計装
+├── academic_paper_client/   # クライアント共通の I/O 無しコア (パス・クエリの組み立て、HTTP ステータス/例外の分類、エラー文。mcp を import しない)
+├── academic_paper_cli/      # `paper-kb` CLI (GET のみ。PAPER_API_URL / PAPER_API_KEY は環境変数だけ。終了コード・プロファイル。mcp を import しない)
+├── academic_paper_mcp/      # 読み取り専用 MCP サーバー (REST API を包む。`pip install -e ".[mcp]"`、Docker イメージには含めない)
 ├── scripts/                  # 論文収集・運用スクリプト
 │   ├── _collect_common.py    # 収集スクリプト共通ヘルパー
 │   ├── cli_utils.py          # 収集スクリプト共通 argparse バリデータ

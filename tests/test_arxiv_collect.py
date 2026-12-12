@@ -146,3 +146,67 @@ def test_ingest_paper_metadata_and_warn_on_mismatch(monkeypatch, capsys):
         "source": "arxiv",
     }
     assert "WARN" in capsys.readouterr().err
+
+
+# --- #937: fetch_papers query string (submittedDate / FETCH_FACTOR) and max_results truncation ---
+
+
+def _feed(n: int) -> str:
+    entries = "".join(
+        f"<entry><id>http://arxiv.org/abs/2501.{i:05d}v1</id><title>T{i}</title>"
+        "<published>2025-03-15T00:00:00Z</published></entry>"
+        for i in range(1, n + 1)
+    )
+    return f'<feed xmlns="http://www.w3.org/2005/Atom">{entries}</feed>'
+
+
+def _fetch_and_get_query(**kwargs) -> tuple[list[dict], dict[str, str]]:
+    """Run fetch_papers against a mocked arXiv API; return (papers, decoded query params of the single request)."""
+    import httpx
+    import respx
+
+    with respx.mock:
+        route = respx.get(arxiv_collect.ARXIV_API).mock(return_value=httpx.Response(200, text=_feed(20)))
+        papers = arxiv_collect.fetch_papers(["cs.AI", "cs.LG"], **kwargs)
+        assert route.call_count == 1
+        params = dict(route.calls[0].request.url.params)
+    return papers, params
+
+
+def test_fetch_papers_adds_submitteddate_range():
+    _, params = _fetch_and_get_query(max_results=3, from_date="2025-02-01", until_date="2025-08-01")
+    assert params["search_query"] == "(cat:cs.AI OR cat:cs.LG) AND submittedDate:[202502010000 TO 202508012359]"
+
+
+def test_fetch_papers_one_sided_date_defaults():
+    _, from_only = _fetch_and_get_query(max_results=3, from_date="2025-02-01")
+    assert "submittedDate:[202502010000 TO 999999992359]" in from_only["search_query"]
+
+    _, until_only = _fetch_and_get_query(max_results=3, until_date="2025-08-01")
+    assert "submittedDate:[000000000000 TO 202508012359]" in until_only["search_query"]
+
+
+def test_fetch_papers_no_date_omits_submitteddate():
+    _, params = _fetch_and_get_query(max_results=3)
+    assert params["search_query"] == "cat:cs.AI OR cat:cs.LG"
+
+
+def test_fetch_papers_requests_fetch_factor_multiple():
+    assert arxiv_collect.FETCH_FACTOR == 5
+    _, with_date = _fetch_and_get_query(max_results=3, from_date="2025-02-01")
+    assert with_date["max_results"] == "15"
+    _, until_date = _fetch_and_get_query(max_results=3, until_date="2025-08-01")
+    assert until_date["max_results"] == "15"
+
+    _, no_date = _fetch_and_get_query(max_results=3)
+    assert no_date["max_results"] == "3"
+
+
+def test_fetch_papers_truncates_to_max_results():
+    # The feed holds 20 entries (more than requested); only the first max_results are returned, in feed order.
+    papers, _ = _fetch_and_get_query(max_results=3)
+    assert [p["arxiv_id"] for p in papers] == ["2501.00001v1", "2501.00002v1", "2501.00003v1"]
+
+    # Same with a date range, where the raw fetch is FETCH_FACTOR times larger.
+    papers, _ = _fetch_and_get_query(max_results=4, from_date="2025-03-01", until_date="2025-03-31")
+    assert len(papers) == 4

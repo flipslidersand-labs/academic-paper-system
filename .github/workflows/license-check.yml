@@ -22,8 +22,11 @@ on:
       - requirements-dev.lock
       - .github/workflows/license-check.yml
 
+# #951: PRs share a group per PR number (older runs are cancelled). Pushes to main group by
+# commit sha, so each merge keeps its own result instead of being dropped from the single
+# pending slot.
 concurrency:
-  group: license-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: license-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

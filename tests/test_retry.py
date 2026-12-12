@@ -66,6 +66,52 @@ def test_with_retry_non_matching_exception_not_retried():
     fn.assert_called_once()
 
 
+# --- #941: exponential backoff values and no sleep after the final attempt ---
+
+
+def test_with_retry_backoff_delays_are_exponential(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr("academic_paper.retry.time.sleep", sleeps.append)
+    fn = MagicMock(side_effect=_TransientError("boom"))
+    with pytest.raises(_TransientError):
+        with_retry(fn, attempts=4, base_delay=2, exceptions=(_TransientError,))
+    assert fn.call_count == 4
+    assert sleeps == [2, 4, 8]
+
+
+def test_with_retry_does_not_sleep_after_final_attempt(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr("academic_paper.retry.time.sleep", sleeps.append)
+    fn = MagicMock(side_effect=_TransientError("boom"))
+    with pytest.raises(_TransientError):
+        with_retry(fn, attempts=3, base_delay=1, exceptions=(_TransientError,))
+    # 3 attempts -> 2 waits (between attempts only), none after the last failure
+    assert fn.call_count == 3
+    assert len(sleeps) == 2
+
+
+def test_with_retry_success_after_retry_sleeps_only_before_retries(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr("academic_paper.retry.time.sleep", sleeps.append)
+    fn = MagicMock(side_effect=[_TransientError("1st"), _TransientError("2nd"), "ok"])
+    assert with_retry(fn, attempts=5, base_delay=3, exceptions=(_TransientError,)) == "ok"
+    assert sleeps == [3, 6]
+
+
+def test_final_failure_logs_exception(caplog):
+    fn = MagicMock(side_effect=_TransientError("boom"))
+    with caplog.at_level("WARNING", logger="academic_paper.retry"):
+        with pytest.raises(_TransientError):
+            with_retry(fn, attempts=3, base_delay=0, exceptions=(_TransientError,))
+    final = [r for r in caplog.records if "Final failure after 3 attempts" in r.getMessage()]
+    assert len(final) == 1
+    # logger.exception: ERROR level with the traceback attached
+    assert final[0].levelname == "ERROR"
+    assert final[0].exc_info is not None
+    # only the two non-final attempts are logged as retries
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 2
+
+
 # ---------------------------------------------------------------------------
 # async_with_retry
 # ---------------------------------------------------------------------------
@@ -101,6 +147,31 @@ async def test_async_with_retry_non_matching_exception_not_retried():
     with pytest.raises(ValueError):
         await async_with_retry(fn, attempts=3, base_delay=0, exceptions=(_TransientError,))
     fn.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_async_with_retry_backoff_delays_are_exponential(monkeypatch):
+    sleep = AsyncMock()
+    monkeypatch.setattr("academic_paper.retry.asyncio.sleep", sleep)
+    fn = AsyncMock(side_effect=_TransientError("boom"))
+    with pytest.raises(_TransientError):
+        await async_with_retry(fn, attempts=4, base_delay=2, exceptions=(_TransientError,))
+    assert fn.await_count == 4
+    # 4 attempts -> 3 waits (2, 4, 8), none after the final failure
+    assert [c.args[0] for c in sleep.call_args_list] == [2, 4, 8]
+
+
+@pytest.mark.anyio
+async def test_async_final_failure_logs_exception(monkeypatch, caplog):
+    monkeypatch.setattr("academic_paper.retry.asyncio.sleep", AsyncMock())
+    fn = AsyncMock(side_effect=_TransientError("boom"))
+    with caplog.at_level("WARNING", logger="academic_paper.retry"):
+        with pytest.raises(_TransientError):
+            await async_with_retry(fn, attempts=3, base_delay=0, exceptions=(_TransientError,))
+    final = [r for r in caplog.records if "Final failure after 3 attempts" in r.getMessage()]
+    assert len(final) == 1
+    assert final[0].levelname == "ERROR"
+    assert final[0].exc_info is not None
 
 
 # --- #313: cooperative cancellation for to_thread work ---------------------

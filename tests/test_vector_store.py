@@ -532,6 +532,98 @@ def test_qdrant_does_not_retry_wrapped_non_network_error(cause):
         mock_sleep.assert_not_called()
 
 
+# ---------------------------------------------------------------------------
+# #976: RemoteProtocolError (サーバーが keep-alive 接続を閉じた) のリトライ
+# ---------------------------------------------------------------------------
+
+_REMOTE_PROTOCOL_MSG = "Server disconnected without sending a response."
+
+
+@pytest.mark.parametrize("op", list(_OPS))
+@pytest.mark.parametrize("wrapped", [False, True], ids=["direct", "wrapped"])
+def test_qdrant_retries_on_remote_protocol_error(op, wrapped):
+    """RemoteProtocolError は直接でも ResponseHandlingException に包まれても 3 回目で成功まで再試行される (#976)"""
+    run, client_method = _OPS[op]
+    cause = httpx.RemoteProtocolError(_REMOTE_PROTOCOL_MSG)
+    error = ResponseHandlingException(cause) if wrapped else cause
+    with patch("academic_paper.vector_store.QdrantClient") as MockClient:  # noqa: N806
+        mock_client = MagicMock()
+        MockClient.return_value = mock_client
+        mock_client.get_collections.return_value.collections = []
+        getattr(mock_client, client_method).side_effect = [error, error, MagicMock()]
+
+        store = QdrantStore(url="http://test", collection="c")
+        with patch("academic_paper.retry.time.sleep") as mock_sleep:
+            run(store)
+
+        assert getattr(mock_client, client_method).call_count == 3
+        assert mock_sleep.call_count == 2
+
+
+def test_qdrant_remote_protocol_error_final_failure_is_classified_503():
+    """3 回とも RemoteProtocolError なら元の例外を送出し、503 (upstream_unavailable) に分類される (#976)"""
+    from academic_paper.errors import classify_error
+
+    with patch("academic_paper.vector_store.QdrantClient") as MockClient:  # noqa: N806
+        mock_client = MagicMock()
+        MockClient.return_value = mock_client
+        error = httpx.RemoteProtocolError(_REMOTE_PROTOCOL_MSG)
+        mock_client.query_points.side_effect = error
+
+        store = QdrantStore(url="http://test", collection="c")
+        with patch("academic_paper.retry.time.sleep") as mock_sleep:
+            with pytest.raises(httpx.RemoteProtocolError) as excinfo:
+                store._search([0.1] * 768, limit=10)
+
+        assert excinfo.value is error
+        assert mock_client.query_points.call_count == 3
+        assert mock_sleep.call_count == 2
+        info = classify_error(excinfo.value)
+        assert (info.kind, info.status) == ("upstream_unavailable", 503)
+
+
+def test_qdrant_wrapped_remote_protocol_error_final_failure_is_classified_503():
+    """qdrant-client が包んだ RemoteProtocolError を使い切ると ResponseHandlingException が出て、503 に分類される (#976)
+
+    実運用ではクライアントが例外を ResponseHandlingException に包むため、直接の例外だけを見るテストでは足りない。
+    """
+    from academic_paper.errors import classify_error
+
+    with patch("academic_paper.vector_store.QdrantClient") as MockClient:  # noqa: N806
+        mock_client = MagicMock()
+        MockClient.return_value = mock_client
+        error = ResponseHandlingException(httpx.RemoteProtocolError(_REMOTE_PROTOCOL_MSG))
+        mock_client.query_points.side_effect = error
+
+        store = QdrantStore(url="http://test", collection="c")
+        with patch("academic_paper.retry.time.sleep") as mock_sleep:
+            with pytest.raises(ResponseHandlingException) as excinfo:
+                store._search([0.1] * 768, limit=10)
+
+        assert excinfo.value is error
+        assert mock_client.query_points.call_count == 3
+        assert mock_sleep.call_count == 2
+        info = classify_error(excinfo.value)
+        assert (info.kind, info.status) == ("upstream_unavailable", 503)
+
+
+def test_qdrant_does_not_retry_other_transport_errors():
+    """TransportError 全体ではなく RemoteProtocolError だけを足す: UnsupportedProtocol は 1 回で送出 (#976)"""
+    with patch("academic_paper.vector_store.QdrantClient") as MockClient:  # noqa: N806
+        mock_client = MagicMock()
+        MockClient.return_value = mock_client
+        error = httpx.UnsupportedProtocol("x")
+        mock_client.query_points.side_effect = error
+
+        store = QdrantStore(url="http://test", collection="c")
+        with patch("academic_paper.retry.time.sleep") as mock_sleep:
+            with pytest.raises(httpx.UnsupportedProtocol):
+                store._search([0.1] * 768, limit=10)
+
+        assert mock_client.query_points.call_count == 1
+        mock_sleep.assert_not_called()
+
+
 def test_reraise_qdrant_response_translates_status():
     """_reraise_qdrant_response: 4xx はそのまま、5xx/None は _RetryableQdrantError (#674)"""
     from academic_paper.vector_store import _reraise_qdrant_response, _RetryableQdrantError
