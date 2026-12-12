@@ -146,6 +146,25 @@ async def _await_settled[T](fut: asyncio.Future[T], what: str) -> T:
         raise
 
 
+async def register_paper_async(
+    file_name: str, file_hash: str, metadata_factory: Callable[[], dict], *, vector_store: QdrantStore
+) -> int:
+    """Run ``register_paper`` in a thread; if cancelled meanwhile, fail the row it committed (#1055).
+
+    Cancelling the await does not stop the thread, which still commits the 'pending' row while the
+    caller never learns paper_id. So wait for the thread to settle (like ``_await_settled``) and, if it
+    registered a paper, compensate shielded before re-raising the cancel so a re-upload is not a 409.
+    """
+    fut = asyncio.ensure_future(asyncio.to_thread(register_paper, file_name, file_hash, metadata_factory))
+    try:
+        return await _await_settled(fut, f"register_paper for {file_name}")
+    except asyncio.CancelledError:
+        if fut.done() and not fut.cancelled() and fut.exception() is None:
+            logger.warning("Cancelled while registering; failing paper_id=%s", fut.result())
+            await _compensate_after_cancel(vector_store, fut.result())
+        raise  # re-raise the original CancelledError, not the compensation failure
+
+
 async def ingest_pipeline(
     tmp_path: str,
     paper_id: int,
@@ -375,8 +394,7 @@ async def start_background_ingest(
     except asyncio.CancelledError:
         # Cancelled (shutdown / timeout) before a background task owns the paper: CancelledError is a
         # BaseException, so `except Exception` below would skip it and leave a pending orphan (#930).
-        # (A cancel during `await to_thread(register_paper)` is not covered: the thread still commits
-        # the row and the caller never gets paper_id; _cleanup_orphaned_ingests fixes it on restart.)
+        # (A cancel while registering is handled earlier, in register_paper_async (#1055).)
         logger.warning("Async ingest cancelled before task creation for paper_id=%s", paper_id)
         await _compensate_after_cancel(vector_store, paper_id)
         raise  # re-raise the original CancelledError, not the compensation failure
