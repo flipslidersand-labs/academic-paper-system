@@ -109,7 +109,7 @@
           >
             <span x-text="sortLabel()"></span>
           </button>
-          <button @click="prevPage()" :disabled="isFirstPage()"class="text-xs px-3 py-1.5 bg-gray-800 rounded-lg disabled:opacity-30 hover:bg-gray-700 transition-colors">&#x2190; 前</button>
+          <button @click="prevPage()" :disabled="isFirstPage()" class="text-xs px-3 py-1.5 bg-gray-800 rounded-lg disabled:opacity-30 hover:bg-gray-700 transition-colors">&#x2190; 前</button>
           <span class="text-xs text-gray-600" x-text="pageLabel()"></span>
           <button @click="nextPage()" :disabled="isLastPage()" class="text-xs px-3 py-1.5 bg-gray-800 rounded-lg disabled:opacity-30 hover:bg-gray-700 transition-colors">次 &#x2192;</button>
         </div>
@@ -142,7 +142,7 @@
             </div>
           </div>
         </template>
-        <div x-show="noPapers()"class="text-center py-12 text-gray-600 text-sm">論文がありません</div>
+        <div x-show="noPapers()" class="text-center py-12 text-gray-600 text-sm">論文がありません</div>
       </div>
     </div>
   </main>
@@ -168,7 +168,7 @@
       <div class="px-6 py-4">
         <div x-show="modal.loading" class="text-center py-10 text-gray-500 text-sm">生成中...</div>
         <div x-show="modal.error" class="text-red-400 text-sm py-4" x-text="modal.error"></div>
-        <div x-show="showSummary()"class="space-y-5 text-sm">
+        <div x-show="showSummary()" class="space-y-5 text-sm">
           <div>
             <p class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">目的・研究課題</p>
             <p class="text-gray-300 leading-relaxed" x-text="summaryField('objective')"></p>
