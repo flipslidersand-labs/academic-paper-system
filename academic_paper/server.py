@@ -7,6 +7,7 @@ import logging
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import httpx
 from fastapi import Depends, FastAPI, Query, Request
@@ -323,5 +324,18 @@ _SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
 }
 
-# ASGI entrypoint (`uvicorn academic_paper.server:app`): the one instance the process serves.
-app = create_app()
+if TYPE_CHECKING:
+    app: FastAPI
+
+
+def __getattr__(name: str):
+    """ASGI entrypoint (`uvicorn academic_paper.server:app`), built on first access (PEP 562).
+
+    Importing this module must not call get_settings() (#968); the first `server.app` builds the one
+    instance the process serves and stores it in globals(), so later lookups return the same object.
+    """
+    if name == "app":
+        built = create_app()
+        globals()["app"] = built
+        return built
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
