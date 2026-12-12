@@ -251,10 +251,10 @@ PDF をアップロードしてインデックス化します。
 認証不要です。Qdrant と embedding-svc に疎通し、両方正常なら 200、どちらかが失敗なら **503** です。実測(両方に接続できない状態):
 
 ```json
-{"status":"degraded","qdrant":"error","embedding_svc":"error","embedding_svc_reason":"unreachable"}
+{"status":"degraded","qdrant":"error","embedding_svc":"error"}
 ```
 
-`embedding_svc_reason` は `ok` / `unauthorized`(401・403) / `unreachable`(接続失敗) / `error` のいずれかです。
+応答に失敗の理由は含みません(認証不要のため、上流のキー拒否などを外部に見せない。#1037)。理由はサーバーのログに `/health: embedding-svc check failed (reason=…)` として WARNING で出ます。`reason` は `unauthorized`(401・403) / `unreachable`(接続失敗) / `error`(それ以外)のいずれかです。
 
 ## `GET /stats`
 

@@ -76,7 +76,7 @@ curl -s -w '\n[HTTP %{http_code}]\n' http://localhost:8020/health
 embedding-svc と Qdrant に接続できないときの実際の出力です。
 
 ```text
-{"status":"degraded","qdrant":"error","embedding_svc":"error","embedding_svc_reason":"unreachable"}
+{"status":"degraded","qdrant":"error","embedding_svc":"error"}
 [HTTP 503]
 ```
 
@@ -304,7 +304,7 @@ MCP の設定の置き場と書式を確認できていません。`NEEDS_CONFIR
 | 起動時に `llm_generate_timeout … must be >=` などのエラー | タイムアウトの下限を下回っている。値を上げるか、未設定に戻す([設定仕様](spec/configuration.md)) |
 | 401 `Invalid or missing API key`(確認済み) | `X-API-Key` が無い、または一致しない |
 | 403 `Insufficient scope`(確認済み) | `INGEST_API_KEY` で `ingest` 以外を呼んだ。`API_KEY` を使う |
-| `/health` が 503(確認済み) | `qdrant` または `embedding_svc` が `error`。`embedding_svc_reason` が `unreachable` なら接続できていない、`unauthorized` なら `EMBEDDING_API_KEY` が違う。URL とキーを確認する |
+| `/health` が 503(確認済み) | `qdrant` または `embedding_svc` が `error`。応答に理由は出ない(認証不要のため)。サーバーのログの `/health: embedding-svc check failed (reason=…)` を見る。`unreachable` なら接続できていない、`unauthorized` なら `EMBEDDING_API_KEY` が違う。URL とキーを確認する |
 | 取り込みが 415(確認済み) | PDF として読めないファイル(先頭が `%PDF-` ではない) |
 | 取り込みが 409 | 同じファイルが取り込み済み、または取り込み中(`file_hash` で判定)。`failed` の論文は、同じファイルを再度アップロードできる |
 | 取り込みのジョブが `failed` | `GET /jobs/{job_id}` の `errors` を見る。`Failed to extract text from PDF` なら PDF が壊れている、暗号化されている |
