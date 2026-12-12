@@ -307,3 +307,37 @@ async def test_injected_chunk_loader_is_used_for_both_embedding_and_qdrant_fallb
     assert calls == [(4, 2), (5, 3)]
     qdrant2.asearch.assert_not_called()
     assert "from loader" in llm.generate.call_args.args[0]
+
+
+# --- Qdrant returns an empty result (not an exception): DB fallback (#1031) -----------------
+
+
+@pytest.mark.anyio
+async def test_summarize_qdrant_empty_result_falls_back_to_db_chunks(db_with_chunks, caplog):
+    paper_id = db_with_chunks(3)
+    qdrant = MagicMock()
+    qdrant.asearch = AsyncMock(return_value=[])
+    llm = _llm()
+    summarizer = RAGSummarizer(llm, qdrant, embedder=_embedder(), chunk_loader=chunks_from_db)
+
+    with caplog.at_level(logging.WARNING):
+        await summarizer.summarize(paper_id=paper_id, file_hash="abc", top_k=2, title="T")
+
+    qdrant.asearch.assert_awaited_once()
+    prompt = llm.generate.call_args.args[0]
+    assert "chunk 0" in prompt and "chunk 1" in prompt
+    assert "chunk 2" not in prompt  # top_k=2 slice
+    assert "empty" in caplog.text
+
+
+@pytest.mark.anyio
+async def test_summarize_qdrant_empty_without_embedder_falls_back_to_db_chunks(db_with_chunks):
+    paper_id = db_with_chunks(2)
+    qdrant = MagicMock()
+    qdrant.vector_size = 4
+    qdrant.asearch = AsyncMock(return_value=[])
+    llm = _llm()
+
+    await RAGSummarizer(llm, qdrant, chunk_loader=chunks_from_db).summarize(paper_id=paper_id, file_hash="abc")
+
+    assert "chunk 0" in llm.generate.call_args.args[0]

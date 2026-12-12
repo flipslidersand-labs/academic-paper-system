@@ -81,12 +81,16 @@ def _read_paper_and_cache(paper_id: int, force: bool) -> tuple[dict, dict | None
     """Sync DB read for generate_summary (run via asyncio.to_thread, #742).
 
     Opens its own short-lived connection inside the worker thread. Raises 404
-    when the paper is missing; returns (paper, cached_summary_or_None).
+    when the paper is missing or not indexed (#1031); returns (paper, cached_summary_or_None).
     """
     with db_connection(get_settings().academic_db) as conn:
         paper = get_paper(conn, paper_id)
         if paper is None:
             raise NotFoundError("Paper not found")
+        if paper["status"] != "indexed":
+            # pending/failed papers have no (complete) chunks; reject instead of a 500 from the summarizer (#1031).
+            # NotFoundError (404) is the only client-error DomainError in errors.py, so use it.
+            raise NotFoundError("Paper not indexed")
         cached_summary = None if force else get_summary(conn, paper_id)
         return paper, cached_summary
 

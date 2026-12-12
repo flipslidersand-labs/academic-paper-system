@@ -1102,6 +1102,7 @@ def test_generate_summary_no_usable_chunks_returns_500_fixed_message(client, tem
     conn = get_connection(temp_db)
     try:
         paper_id = save_paper(conn, "p867.pdf", "hash867")
+        update_paper_status(conn, paper_id, "indexed")  # only indexed papers reach the summarizer (#1031)
     finally:
         conn.close()
     qdrant = MagicMock()

@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from academic_paper.config import get_settings
-from academic_paper.db import get_connection, save_chunks, save_paper
+from academic_paper.db import get_connection, save_chunks, save_paper, update_paper_status
 from academic_paper.jobs import job_store
 from academic_paper.server import app
 from academic_paper.services.summary_service import run_summarize_all
@@ -48,6 +48,7 @@ def client(temp_db, summarizer):
 def _paper(temp_db, file_hash="h491"):
     conn = get_connection(temp_db)
     pid = save_paper(conn, "p.pdf", file_hash)
+    update_paper_status(conn, pid, "indexed")  # POST /summary only serves indexed papers (#1031)
     save_chunks(
         conn,
         pid,

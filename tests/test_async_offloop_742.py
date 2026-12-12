@@ -21,6 +21,7 @@ def test_generate_summary_db_calls_run_off_loop(temp_db, override_settings, monk
     override_settings(academic_db=temp_db)
     with db_mod.db_connection(temp_db) as conn:
         pid = db_mod.save_paper(conn, "a.pdf", "h1")
+        db_mod.update_paper_status(conn, pid, "indexed")  # generate_summary only serves indexed papers (#1031)
 
     seen: list[int] = []
     _record_threads(monkeypatch, summary_service, "get_paper", seen)

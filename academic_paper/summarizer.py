@@ -151,7 +151,7 @@ class RAGSummarizer:
         )
 
     async def _search_or_fallback(self, query_vector: list[float], paper_id: int, top_k: int) -> list[dict]:
-        """Search Qdrant with query_vector, degrading to DB chunk order on outages.
+        """Search Qdrant with query_vector, degrading to DB chunk order on outages or an empty result (#1031).
 
         Permanent 4xx errors propagate (#305); 5xx and unavailability fall back.
         """
@@ -159,7 +159,7 @@ class RAGSummarizer:
             # asyncio.TimeoutError is a TimeoutError, already covered by
             # QDRANT_UNAVAILABLE_ERRORS below — bounds a hung Qdrant
             # connection that never raises its own error (#237).
-            return await asyncio.wait_for(
+            results = await asyncio.wait_for(
                 self.qdrant.asearch(
                     query_vector=query_vector,
                     limit=top_k,
@@ -167,6 +167,10 @@ class RAGSummarizer:
                 ),
                 timeout=get_settings().qdrant_timeout,
             )
+            if results:
+                return results
+            # An empty (not failed) result, e.g. points missing for an indexed paper (#1031).
+            logger.warning("Qdrant returned an empty result for paper_id=%s — falling back to DB chunk order", paper_id)
         except UnexpectedResponse as e:
             if is_client_error(e.status_code):
                 # A 4xx from Qdrant (bad API key, missing collection,
