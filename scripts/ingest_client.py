@@ -13,6 +13,13 @@ import httpx
 from cli_utils import auth_headers
 
 
+def _sleep_within(interval: float, remaining: float) -> float:
+    """Sleep ``interval`` seconds, but never past the remaining budget; return the time slept."""
+    nap = min(interval, remaining)
+    time.sleep(nap)
+    return nap
+
+
 def submit_and_wait(
     client: httpx.Client,
     api_url: str,
@@ -35,7 +42,8 @@ def submit_and_wait(
             that ``bytes`` would require when content was already streamed to
             a temp file, #194).
         metadata: Form fields (title/authors/categories/published_date/source).
-        submit_timeout: Timeout (s) for the POST and each poll request.
+        submit_timeout: Timeout (s) for the POST and each poll request (a poll
+            is further capped by the time left until poll_timeout).
         poll_timeout: Max seconds to wait for the job to finish.
         poll_interval: Seconds between polls.
         max_poll_errors: Consecutive transient poll errors (transport / 5xx)
@@ -65,10 +73,17 @@ def submit_and_wait(
     job_id = body["job_id"]
     paper_id = body.get("paper_id")
     deadline = time.monotonic() + poll_timeout
+    # Time left, refreshed after each poll. Every poll is bounded by it so a request sent
+    # just before the deadline cannot overrun poll_timeout by up to submit_timeout (#1038).
+    remaining = float(poll_timeout)
     poll_errors = 0
     while True:
+        if remaining <= 0:
+            raise TimeoutError(f"ingest job {job_id} did not finish within {poll_timeout}s")
         try:
-            jresp = client.get(f"{api_url}/jobs/{job_id}", headers=auth_headers(), timeout=submit_timeout)
+            jresp = client.get(
+                f"{api_url}/jobs/{job_id}", headers=auth_headers(), timeout=min(submit_timeout, remaining)
+            )
             jresp.raise_for_status()
             job = jresp.json()
         except (httpx.TransportError, httpx.HTTPStatusError) as exc:
@@ -80,9 +95,10 @@ def submit_and_wait(
             poll_errors += 1
             if poll_errors >= max_poll_errors:
                 raise
-            if time.monotonic() > deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 raise TimeoutError(f"ingest job {job_id} did not finish within {poll_timeout}s") from exc
-            time.sleep(poll_interval)
+            remaining -= _sleep_within(poll_interval, remaining)
             continue
         poll_errors = 0
         status = job["status"]
@@ -93,6 +109,7 @@ def submit_and_wait(
         if status == "failed":
             errors = job.get("errors") or []
             raise RuntimeError(errors[0] if errors else "ingest job failed")
-        if time.monotonic() > deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             raise TimeoutError(f"ingest job {job_id} did not finish within {poll_timeout}s")
-        time.sleep(poll_interval)
+        remaining -= _sleep_within(poll_interval, remaining)
