@@ -117,7 +117,6 @@ class RAGSummarizer:
     async def summarize(
         self,
         paper_id: int,
-        file_hash: str,
         top_k: int = 5,
         title: str | None = None,
         file_name: str | None = None,
@@ -126,7 +125,6 @@ class RAGSummarizer:
 
         Args:
             paper_id: ID of the paper to summarize
-            file_hash: File hash of the paper (for Qdrant queries)
             top_k: Number of top chunks to use for context (default 5)
 
         Returns:
@@ -146,7 +144,7 @@ class RAGSummarizer:
         # client timeouts (qdrant_timeout / gemini_timeout_ms / SQLite busy_timeout=5s).
         # Qdrant wrappers use to_thread_cancellable so retries/batches stop on cancel.
         return await asyncio.wait_for(
-            self._summarize_impl(paper_id, file_hash, top_k=top_k, title=title, file_name=file_name),
+            self._summarize_impl(paper_id, top_k=top_k, title=title, file_name=file_name),
             timeout=get_settings().summarize_total_timeout,
         )
 
@@ -283,7 +281,6 @@ Please respond ONLY with valid JSON in this exact format:
     async def _summarize_impl(
         self,
         paper_id: int,
-        file_hash: str,
         top_k: int = 5,
         title: str | None = None,
         file_name: str | None = None,

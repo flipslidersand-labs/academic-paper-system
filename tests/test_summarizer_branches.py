@@ -57,7 +57,7 @@ async def test_summarize_embed_500_falls_back_to_db(caplog):
         caplog.at_level(logging.WARNING, logger="academic_paper.summarizer"),
         patch.object(summarizer, "_chunks_from_db", return_value=_DB_CHUNKS) as mock_db,
     ):
-        result = await summarizer.summarize(paper_id=1, file_hash="abc", title="Test")
+        result = await summarizer.summarize(paper_id=1, title="Test")
 
     assert result["objective"] == "o"
     mock_db.assert_called_once_with(1, 5)
@@ -78,7 +78,7 @@ async def test_summarize_no_embedder_qdrant_404_propagates():
         patch.object(summarizer, "_chunks_from_db") as mock_db,
         pytest.raises(UnexpectedResponse) as exc_info,
     ):
-        await summarizer.summarize(paper_id=1, file_hash="abc")
+        await summarizer.summarize(paper_id=1)
 
     assert exc_info.value.status_code == 404
     mock_db.assert_not_called()
@@ -95,7 +95,7 @@ async def test_summarize_no_embedder_qdrant_500_falls_back_to_db(caplog):
         caplog.at_level(logging.WARNING, logger="academic_paper.summarizer"),
         patch.object(summarizer, "_chunks_from_db", return_value=_DB_CHUNKS) as mock_db,
     ):
-        result = await summarizer.summarize(paper_id=3, file_hash="abc", top_k=2)
+        result = await summarizer.summarize(paper_id=3, top_k=2)
 
     assert result["method"] == "m"
     mock_db.assert_called_once_with(3, 2)
@@ -113,10 +113,10 @@ async def test_summarize_no_embedder_qdrant_499_boundary_propagates_and_600_fall
         with patch.object(summarizer, "_chunks_from_db", return_value=_DB_CHUNKS) as mock_db:
             if should_raise:
                 with pytest.raises(UnexpectedResponse):
-                    await summarizer.summarize(paper_id=1, file_hash="abc")
+                    await summarizer.summarize(paper_id=1)
                 mock_db.assert_not_called()
             else:
-                await summarizer.summarize(paper_id=1, file_hash="abc")
+                await summarizer.summarize(paper_id=1)
                 mock_db.assert_called_once()
 
 
@@ -139,7 +139,7 @@ async def test_summarize_normalizes_nested_dict_and_list_fields_to_json_strings(
     qdrant.asearch = AsyncMock(return_value=[{"payload": {"page_start": 1, "text": "t"}}])
     summarizer = RAGSummarizer(_llm(response), qdrant)
 
-    result = await summarizer.summarize(paper_id=1, file_hash="abc")
+    result = await summarizer.summarize(paper_id=1)
 
     assert result["objective"] == json.dumps(nested, ensure_ascii=False)
     assert "日本語" in result["objective"]  # ensure_ascii=False keeps non-ASCII readable
@@ -155,7 +155,7 @@ async def test_summarize_missing_fields_default_to_empty_string():
     qdrant.asearch = AsyncMock(return_value=[{"payload": {"page_start": 1, "text": "t"}}])
     summarizer = RAGSummarizer(_llm(json.dumps({"objective": "only"})), qdrant)
 
-    result = await summarizer.summarize(paper_id=1, file_hash="abc")
+    result = await summarizer.summarize(paper_id=1)
 
     assert result["objective"] == "only"
     # absent string fields are not backfilled by the summarizer (callers use .get); only keywords is
@@ -248,7 +248,7 @@ async def test_summarize_db_fallback_end_to_end_uses_real_chunks(db_with_chunks)
     llm = _llm()
     summarizer = RAGSummarizer(llm, qdrant, embedder=_embedder(), chunk_loader=chunks_from_db)
 
-    await summarizer.summarize(paper_id=paper_id, file_hash="abc", top_k=2, title="T")
+    await summarizer.summarize(paper_id=paper_id, top_k=2, title="T")
 
     prompt = llm.generate.call_args.args[0]
     assert "Page unknown: chunk 0" in prompt
@@ -278,7 +278,7 @@ async def test_db_fallback_without_a_chunk_loader_fails_loudly_not_silently():
     qdrant.asearch = AsyncMock(side_effect=_qdrant_error(500))
     summarizer = RAGSummarizer(_llm(), qdrant, embedder=_embedder())  # no chunk_loader
     with pytest.raises(RuntimeError, match="chunk_loader"):
-        await summarizer.summarize(paper_id=1, file_hash="abc", top_k=2, title="T")
+        await summarizer.summarize(paper_id=1, top_k=2, title="T")
 
 
 @pytest.mark.anyio
@@ -294,7 +294,7 @@ async def test_injected_chunk_loader_is_used_for_both_embedding_and_qdrant_fallb
     qdrant.asearch = AsyncMock(side_effect=_qdrant_error(500))
     llm = _llm()
     await RAGSummarizer(llm, qdrant, embedder=_embedder(), chunk_loader=loader).summarize(
-        paper_id=4, file_hash="h", top_k=2, title="T"
+        paper_id=4, top_k=2, title="T"
     )
     # (2) embedding-svc 5xx -> straight to the loader, Qdrant is not queried
     embedder = _embedder()
@@ -302,7 +302,7 @@ async def test_injected_chunk_loader_is_used_for_both_embedding_and_qdrant_fallb
     qdrant2 = MagicMock()
     qdrant2.asearch = AsyncMock()
     await RAGSummarizer(_llm(), qdrant2, embedder=embedder, chunk_loader=loader).summarize(
-        paper_id=5, file_hash="h", top_k=3, title="T"
+        paper_id=5, top_k=3, title="T"
     )
     assert calls == [(4, 2), (5, 3)]
     qdrant2.asearch.assert_not_called()
@@ -321,7 +321,7 @@ async def test_summarize_qdrant_empty_result_falls_back_to_db_chunks(db_with_chu
     summarizer = RAGSummarizer(llm, qdrant, embedder=_embedder(), chunk_loader=chunks_from_db)
 
     with caplog.at_level(logging.WARNING):
-        await summarizer.summarize(paper_id=paper_id, file_hash="abc", top_k=2, title="T")
+        await summarizer.summarize(paper_id=paper_id, top_k=2, title="T")
 
     qdrant.asearch.assert_awaited_once()
     prompt = llm.generate.call_args.args[0]
@@ -338,6 +338,6 @@ async def test_summarize_qdrant_empty_without_embedder_falls_back_to_db_chunks(d
     qdrant.asearch = AsyncMock(return_value=[])
     llm = _llm()
 
-    await RAGSummarizer(llm, qdrant, chunk_loader=chunks_from_db).summarize(paper_id=paper_id, file_hash="abc")
+    await RAGSummarizer(llm, qdrant, chunk_loader=chunks_from_db).summarize(paper_id=paper_id)
 
     assert "chunk 0" in llm.generate.call_args.args[0]
