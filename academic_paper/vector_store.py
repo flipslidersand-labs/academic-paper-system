@@ -135,7 +135,7 @@ class QdrantStore:
     def _upsert(self, points: list[dict]) -> None:
         """チャンクをQdrantにupsertする（失敗時3回リトライ、200件ずつバッチ分割 #236）
         points要素: {"id": str(UUID), "vector": List[float], "payload": dict}
-        payload例: {"paper_id": int, "chunk_index": int, "text": str, "file_name": str}
+        payload例: {"paper_id": int, "chunk_index": int, "page_start": int, "text": str, "file_name": str}
 
         大容量PDFで数千chunkを一括送信するとqdrant_timeoutを超過しやすく、
         with_retryは同一の巨大リクエストをそのまま再送するだけでサイズ起因の

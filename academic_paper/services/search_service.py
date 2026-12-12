@@ -11,6 +11,8 @@ import logging
 import sqlite3
 from typing import Literal, get_args
 
+from qdrant_client.http.exceptions import UnexpectedResponse
+
 from academic_paper.db import db_connection, search_fts
 from academic_paper.embedder import EmbedderClient
 from academic_paper.hybrid import rrf_merge
@@ -39,6 +41,23 @@ async def _read_db(db_path: str, fn, *args):
             return fn(conn, *args)
 
     return await asyncio.to_thread(_run)
+
+
+async def _vector_search(
+    vector_store: QdrantStore, query_vector: list[float], limit: int, paper_id: int | None
+) -> list:
+    """Qdrant search where a missing collection (404) is an empty result, not a 502.
+
+    The collection is created by the first ingest only, so before it (or after the collection was
+    deleted) there is simply nothing to find. Other Qdrant errors still propagate.
+    """
+    try:
+        return await vector_store.asearch(query_vector=query_vector, limit=limit, paper_id_filter=paper_id)
+    except UnexpectedResponse as exc:
+        if exc.status_code != 404:
+            raise
+        logger.warning("search: Qdrant answered 404 (collection missing?); treating the vector side as empty")
+        return []
 
 
 def _page_map(conn: sqlite3.Connection, ids: list, id_column: str) -> dict:
@@ -130,7 +149,7 @@ async def _search_vector(
 ) -> list:
     with tracer.start_as_current_span("embed.query"):
         query_vector = await embedder.embed_single(q, mode="search")
-    search_results = await vector_store.asearch(query_vector=query_vector, limit=limit, paper_id_filter=paper_id)
+    search_results = await _vector_search(vector_store, query_vector, limit, paper_id)
     # Points whose chunks row is gone (failed compensation, late upsert after cancel) are dropped here,
     # the same way hybrid does, so stale text never surfaces (#1030).
     resolved = await _read_db(db_path, _resolve_vector_chunk_ids, search_results, "vector")
@@ -194,7 +213,7 @@ async def _search_hybrid(
     fts_results = await _read_db(db_path, lambda conn: search_fts(conn, query=q, limit=limit, paper_id=paper_id))
     with tracer.start_as_current_span("embed.query"):
         query_vector = await embedder.embed_single(q, mode="search")
-    vector_results = await vector_store.asearch(query_vector=query_vector, limit=limit, paper_id_filter=paper_id)
+    vector_results = await _vector_search(vector_store, query_vector, limit, paper_id)
 
     # Ingest never stores chunk_id in the Qdrant payload, so resolve every point's chunk_id
     # from the chunks table. Orphan points (no chunks row) are dropped in one place.
