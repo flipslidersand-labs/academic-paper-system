@@ -81,7 +81,9 @@ jobs:
           # (if unreachable) values are required just to let the process come up.
           # ACADEMIC_DB defaults to /data/academic.db, which only exists when a
           # volume is mounted (docker-compose); point it at a writable path here.
-          docker run -d --name smoke -p 8020:8020 \
+          # Publish on loopback only: API_KEY below is a fixed public value, so the
+          # port must not be reachable from other hosts on a self-hosted runner (#1036).
+          docker run -d --name smoke -p 127.0.0.1:8020:8020 \
             -e EMBEDDING_SVC_URL=http://localhost:9092 \
             -e QDRANT_URL=http://localhost:6333 \
             -e ACADEMIC_DB=/tmp/academic.db \
@@ -94,7 +96,7 @@ jobs:
               echo "Container exited during startup" >&2
               break
             fi
-            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8020/health || echo 000)
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8020/health || echo 000)
             # 200 (healthy) or 503 (Qdrant/embedding-svc unreachable, expected in CI)
             # both prove the process started and is serving; only a non-response
             # (startup crash, wrong CMD args, etc.) should fail the job.
