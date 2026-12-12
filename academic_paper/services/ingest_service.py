@@ -197,6 +197,7 @@ async def ingest_pipeline(
                 "payload": {
                     "paper_id": paper_id,
                     "chunk_index": idx,
+                    "page_start": chunk.get("page_start"),
                     "text": chunk["text"],
                     "file_name": file_name,
                 },

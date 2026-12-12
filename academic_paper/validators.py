@@ -2,7 +2,7 @@
 
 import json
 import re
-from datetime import date
+from datetime import UTC, date, datetime
 
 from fastapi import HTTPException
 
@@ -73,7 +73,8 @@ def _validate_published_date(value: str | None, field: str = "published_date") -
         parsed = date.fromisoformat(value)
     except ValueError:
         raise HTTPException(status_code=422, detail=f"{field} must be an ISO date (YYYY-MM-DD), got {value!r}")
-    if parsed > date.today():
+    # UTC, not the server's local date: collectors send the UTC date (scripts/arxiv_collect.py).
+    if parsed > datetime.now(UTC).date():
         raise HTTPException(status_code=422, detail=f"{field} must not be in the future, got {value!r}")
     if parsed.year < _MIN_PUBLISHED_YEAR:
         raise HTTPException(

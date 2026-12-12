@@ -127,6 +127,20 @@ async def test_unreachable_api_gives_an_actionable_error():
     assert "10.0.0.1" not in _text(result)
 
 
+@respx.mock
+async def test_non_json_200_becomes_a_short_tool_error_without_leaking_the_body():
+    """A proxy can answer 200 with HTML; that must be a ToolError, not a raw JSON decode exception (#1035)."""
+    respx.get(f"{BASE}/stats").mock(
+        return_value=httpx.Response(200, text="<html>internal-host-1 login secret-body</html>")
+    )
+    result = await _call("library_stats")
+
+    assert result.is_error
+    text = _text(result)
+    assert "unreadable response" in text
+    assert "secret-body" not in text and "internal-host-1" not in text and "Expecting value" not in text
+
+
 def test_make_client_reads_the_environment_and_omits_an_empty_key(monkeypatch):
     monkeypatch.setenv("PAPER_API_URL", "http://example.test:9")
     monkeypatch.setenv("PAPER_API_KEY", "")
