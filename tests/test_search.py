@@ -71,8 +71,8 @@ def test_search_returns_results(client):
 
         # Batch IN-clause query returns all page_start rows at once
         mock_cursor.execute.return_value.fetchall.return_value = [
-            {"qdrant_id": "qdrant-id-1", "page_start": 1},
-            {"qdrant_id": "qdrant-id-2", "page_start": 2},
+            {"id": 11, "qdrant_id": "qdrant-id-1", "page_start": 1},
+            {"id": 12, "qdrant_id": "qdrant-id-2", "page_start": 2},
         ]
 
         response = client.get("/search?q=machine learning&mode=vector")
@@ -143,7 +143,10 @@ def test_search_vector_mode_skips_orphan_payload_instead_of_500(client):
         mock_conn.__enter__.return_value = mock_conn
         mock_conn.cursor.return_value = mock_cursor
         mock_get_conn.return_value = mock_conn
-        mock_cursor.execute.return_value.fetchall.return_value = []
+        # Every point has a chunks row here; only the payload is incomplete.
+        mock_cursor.execute.return_value.fetchall.return_value = [
+            {"id": i, "qdrant_id": r["id"], "page_start": None} for i, r in enumerate(mock_search_results, start=1)
+        ]
 
         response = client.get("/search?q=test&mode=vector")
 
