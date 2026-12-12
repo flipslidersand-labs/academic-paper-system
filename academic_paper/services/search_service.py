@@ -131,12 +131,14 @@ async def _search_vector(
     with tracer.start_as_current_span("embed.query"):
         query_vector = await embedder.embed_single(q, mode="search")
     search_results = await vector_store.asearch(query_vector=query_vector, limit=limit, paper_id_filter=paper_id)
-    vec_qids = [r["id"] for r in search_results]
-    vec_page_map = await _read_db(db_path, _page_map, vec_qids, "qdrant_id")
+    # Points whose chunks row is gone (failed compensation, late upsert after cancel) are dropped here,
+    # the same way hybrid does, so stale text never surfaces (#1030).
+    resolved = await _read_db(db_path, _resolve_vector_chunk_ids, search_results, "vector")
+    vec_page_map = await _read_db(db_path, _page_map, [r["payload"]["chunk_id"] for r in resolved], "id")
     results = []
-    for result in search_results:
+    for result in resolved:
         qdrant_id = result["id"]
-        payload = result.get("payload") or {}
+        payload = result["payload"]
         # Orphan points (partial ingest) lack paper_id; skip them like rrf_merge does
         # instead of surfacing a KeyError as a 500.
         if payload.get("paper_id") is None:
@@ -148,7 +150,7 @@ async def _search_vector(
                 score=result["score"],
                 paper_id=payload["paper_id"],
                 chunk_index=payload.get("chunk_index", 0),
-                page_start=vec_page_map.get(qdrant_id),
+                page_start=vec_page_map.get(payload["chunk_id"]),
                 snippet=_make_snippet(payload.get("text", ""), snippet_length),
             )
         )
