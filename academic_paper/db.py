@@ -68,6 +68,29 @@ def db_connection(db_path: str):
         conn.close()
 
 
+@contextmanager
+def _read_snapshot(conn: sqlite3.Connection, caller: str):
+    """Run several reads against one snapshot (COUNT + paginated SELECT).
+
+    Python's sqlite3 module doesn't open an implicit transaction for SELECTs,
+    so open an explicit deferred one and roll it back on exit. If the caller
+    already holds a transaction, that one provides the same guarantee and is
+    left untouched.
+    """
+    started_transaction = not conn.in_transaction
+    if started_transaction:
+        conn.execute("BEGIN DEFERRED")
+    else:
+        # Not ours to close, but a leaked failed-write transaction would also
+        # land here and pin the write lock (#309) — make it visible.
+        logger.warning("%s called inside an existing transaction; assuming caller-managed", caller)
+    try:
+        yield
+    finally:
+        if started_transaction:
+            conn.rollback()
+
+
 def init_db(db_path: str) -> None:
     """Initialize database schema (idempotent).
 
@@ -391,19 +414,8 @@ def list_papers_filtered(
 
     # COUNT and the paginated SELECT must see the same snapshot, or a
     # concurrent writer committing between the two queries can make `total`
-    # disagree with the rows actually returned across a page walk. Python's
-    # sqlite3 module doesn't open an implicit transaction for SELECTs, so
-    # wrap both reads in one explicit deferred transaction (unless we're
-    # already inside a caller-managed transaction, in which case that
-    # transaction already provides the same guarantee).
-    started_transaction = not conn.in_transaction
-    if started_transaction:
-        cursor.execute("BEGIN DEFERRED")
-    else:
-        # Not ours to close, but a leaked failed-write transaction would also
-        # land here and pin the write lock (#309) — make it visible.
-        logger.warning("list_papers_filtered called inside an existing transaction; assuming caller-managed")
-    try:
+    # disagree with the rows actually returned across a page walk.
+    with _read_snapshot(conn, "list_papers_filtered"):
         cursor.execute(f"SELECT COUNT(*) FROM papers {where}", params)
         total = cursor.fetchone()[0]
 
@@ -412,9 +424,6 @@ def list_papers_filtered(
             params + [limit, offset],
         )
         papers = [_deserialize_paper(row) for row in cursor.fetchall()]
-    finally:
-        if started_transaction:
-            conn.rollback()
 
     return total, papers
 
@@ -548,31 +557,34 @@ def list_summaries(
         (total, summaries) where total is the count of all summaries.
     """
     cursor = conn.cursor()
-    cursor.execute("SELECT COUNT(*) FROM summaries")
-    total = cursor.fetchone()[0]
+    # COUNT and the SELECT must see one snapshot (#1035), as in list_papers_filtered.
+    with _read_snapshot(conn, "list_summaries"):
+        cursor.execute("SELECT COUNT(*) FROM summaries")
+        total = cursor.fetchone()[0]
 
-    summary_select = ", ".join(f"s.{c}" for c in (*SUMMARY_FIELDS, "created_at"))
-    cursor.execute(
-        f"""
-        SELECT
-            s.paper_id,
-            s.model,
-            {summary_select},
-            p.file_name,
-            p.title,
-            p.authors,
-            p.categories,
-            p.published_date,
-            p.source
-        FROM summaries s
-        JOIN papers p ON s.paper_id = p.id
-        ORDER BY s.created_at DESC, s.paper_id DESC
-        LIMIT ? OFFSET ?
-    """,
-        (limit, offset),
-    )
+        summary_select = ", ".join(f"s.{c}" for c in (*SUMMARY_FIELDS, "created_at"))
+        cursor.execute(
+            f"""
+            SELECT
+                s.paper_id,
+                s.model,
+                {summary_select},
+                p.file_name,
+                p.title,
+                p.authors,
+                p.categories,
+                p.published_date,
+                p.source
+            FROM summaries s
+            JOIN papers p ON s.paper_id = p.id
+            ORDER BY s.created_at DESC, s.paper_id DESC
+            LIMIT ? OFFSET ?
+        """,
+            (limit, offset),
+        )
 
-    items = [_decode_json_fields(row, ("keywords", "authors", "categories")) for row in cursor.fetchall()]
+        items = [_decode_json_fields(row, ("keywords", "authors", "categories")) for row in cursor.fetchall()]
+
     return total, items
 
 

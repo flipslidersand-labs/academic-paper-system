@@ -203,6 +203,50 @@ def test_list_papers_filtered_consistent_snapshot_under_concurrent_write(temp_db
     assert total == len(papers)
 
 
+def test_list_summaries_consistent_snapshot_under_concurrent_write(temp_db):
+    """Regression (#1035): COUNT and the paginated SELECT in list_summaries must
+    read the same snapshot even if another connection commits a summary in between."""
+    writer = get_connection(temp_db)
+    count_calls = []
+
+    class SpyCursor(sqlite3.Cursor):
+        def execute(self, sql, *args, **kwargs):
+            result = super().execute(sql, *args, **kwargs)
+            if sql.strip().startswith("SELECT COUNT(*) FROM summaries"):
+                count_calls.append(sql)
+                # Simulate a concurrent job saving a summary between the COUNT
+                # and the paginated SELECT below.
+                pid = save_paper(writer, "late.pdf", "hl1")
+                save_summary(writer, pid, "m", {"one_line": "late"})
+            return result
+
+    class SpyConnection(sqlite3.Connection):
+        def cursor(self, factory=None):
+            return super().cursor(factory or SpyCursor)
+
+    real_connect = sqlite3.connect
+
+    def connect_with_spy(db_path, *args, **kwargs):
+        return real_connect(db_path, *args, factory=SpyConnection, **kwargs)
+
+    with patch("academic_paper.db.sqlite3.connect", side_effect=connect_with_spy):
+        conn = get_connection(temp_db)
+        for name in ("a", "b"):
+            pid = save_paper(conn, f"{name}.pdf", f"h{name}1")
+            save_summary(conn, pid, "m", {"one_line": name})
+
+        total, items = list_summaries(conn)
+        in_transaction_after = conn.in_transaction
+
+    writer.close()
+    conn.close()
+
+    assert len(count_calls) == 1
+    assert total == 2
+    assert total == len(items)
+    assert not in_transaction_after
+
+
 def test_list_summaries_returns_paper_info(temp_db):
     """Test list_summaries joins paper metadata."""
     conn = get_connection(temp_db)
