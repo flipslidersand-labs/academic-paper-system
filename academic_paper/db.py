@@ -660,3 +660,20 @@ def load_job(conn: sqlite3.Connection, job_id: str) -> dict | None:
 def load_all_jobs(conn: sqlite3.Connection) -> list[dict]:
     """Load all job rows ordered by start time (oldest first)."""
     return [_job_row(row) for row in conn.execute("SELECT * FROM jobs ORDER BY started_at ASC").fetchall()]
+
+
+def load_startup_jobs(conn: sqlite3.Connection, finished_cap: int) -> list[dict]:
+    """Load the jobs JobStore.init() needs: every pending/running row plus the newest ``finished_cap`` others.
+
+    Bounds startup time/memory by ``finished_cap`` instead of the lifetime job count (#1056).
+    In-flight rows are selected by ``status`` alone, so one that still has ``finished_at`` set
+    (a cancelled summarize-all) is always returned and reconciled. Oldest started first.
+    """
+    in_flight = conn.execute(
+        "SELECT * FROM jobs WHERE status IN ('pending', 'running') ORDER BY started_at ASC"
+    ).fetchall()
+    finished = conn.execute(
+        "SELECT * FROM jobs WHERE status NOT IN ('pending', 'running') ORDER BY finished_at DESC, id DESC LIMIT ?",
+        (max(finished_cap, 0),),
+    ).fetchall()
+    return sorted((_job_row(r) for r in (*in_flight, *finished)), key=lambda d: d["started_at"])
