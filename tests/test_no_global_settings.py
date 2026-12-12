@@ -1,6 +1,8 @@
 """Guard against re-introducing the module-level ``settings`` alias (#634, #389)."""
 
 import ast
+import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,3 +34,30 @@ def test_config_module_has_no_settings_alias():
     from academic_paper import config
 
     assert not hasattr(config, "settings")
+
+
+def test_importing_server_does_not_call_get_settings():
+    # A fresh interpreter: re-importing server in-process would leave two server modules behind
+    # and make later patch("academic_paper.server.X") order-dependent (#968).
+    code = (
+        "import academic_paper.config as c\n"
+        "def boom():\n"
+        "    raise RuntimeError('get_settings at import')\n"
+        "c.get_settings = boom\n"
+        "import academic_paper.server as s\n"
+        "try:\n"
+        "    s.app\n"
+        "except RuntimeError:\n"
+        "    pass\n"
+        "else:\n"
+        "    raise SystemExit('app access did not build lazily')\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def test_server_app_is_built_once_and_cached():
+    from academic_paper import server
+
+    assert server.app is server.app
+    assert "app" in vars(server)
