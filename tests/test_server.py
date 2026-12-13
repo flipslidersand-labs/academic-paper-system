@@ -936,7 +936,7 @@ def test_validate_published_date_rejects_non_canonical_format(value):
     [
         ("2024-02-29", True),
         ("1900-01-01", True),
-        (__import__("datetime").date.today().isoformat(), True),
+        (__import__("datetime").datetime.now(__import__("datetime").UTC).date().isoformat(), True),
         ("2023-02-29", False),
     ],
 )
