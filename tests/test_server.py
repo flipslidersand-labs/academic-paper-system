@@ -898,9 +898,9 @@ def test_validate_published_date_rejects_out_of_range():
         _validate_published_date("0001-01-01")
     assert exc_info.value.status_code == 422
 
-    from datetime import date, timedelta
+    from datetime import UTC, datetime, timedelta
 
-    future = (date.today() + timedelta(days=1)).isoformat()
+    future = (datetime.now(UTC).date() + timedelta(days=1)).isoformat()
     with pytest.raises(HTTPException) as exc_info:
         _validate_published_date(future)
     assert exc_info.value.status_code == 422
@@ -936,7 +936,7 @@ def test_validate_published_date_rejects_non_canonical_format(value):
     [
         ("2024-02-29", True),
         ("1900-01-01", True),
-        (__import__("datetime").date.today().isoformat(), True),
+        (__import__("datetime").datetime.now(__import__("datetime").UTC).date().isoformat(), True),
         ("2023-02-29", False),
     ],
 )
