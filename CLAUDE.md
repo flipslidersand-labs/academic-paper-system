@@ -269,7 +269,7 @@ title / authors / categories / published_date / source: 任意のメタデータ
 | `SUMMARIZE_TOTAL_TIMEOUT` | `summarize()` 全体の上限秒 | `1063` |
 | `PORT` | API サーバーポート(`Settings` に定義はあるがコードから参照されない。待ち受けは uvicorn の `--port`、Dockerfile は 8020 固定) | `8020` |
 | `ENABLE_DOCS` | `/docs`・`/redoc`・`/openapi.json` を公開する（無認証のため既定は無効, #648） | `false` |
-| `API_KEY` | `/health` 以外の全エンドポイントの X-API-Key（読み取り系含む。`API_KEY`/`API_KEYS`/`INGEST_API_KEY` 全て空かつ `AUTH_DISABLED` 未指定なら起動拒否） | (空) |
+| `API_KEY` | `/health` 以外の全エンドポイントの X-API-Key（読み取り系含む。`API_KEY`/`API_KEYS`/`INGEST_API_KEY` 全て空かつ `AUTH_DISABLED` 未指定なら起動拒否）。`API_KEY`/`API_KEYS`(各要素)/`INGEST_API_KEY` は 16 文字以上・空白なしが必須(違反は起動拒否, #955) | (空) |
 | `AUTH_DISABLED` | `true` でキー無しの起動を許可（既定 false, #646）。キーを 1 つでも設定していれば認証は有効のまま | false |
 | `INGEST_API_KEY` | ingest スコープ限定の X-API-Key（#355。単独設定でも認証有効。POST /papers/ingest のみ許可、他は 403。/metrics は admin スコープ=フルキー必須 #627） | (空) |
 | `PAPER_API_KEY` | コレクタ側が送る X-API-Key（cron は repo secret 経由） | (空) |
