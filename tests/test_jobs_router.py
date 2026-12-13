@@ -146,17 +146,32 @@ async def _noop_send(message):
     pass
 
 
-def test_summarize_all_normal_run_reaches_done_and_releases_task_reference(temp_db, override_settings):
+def test_summarize_all_normal_run_reaches_done_and_releases_task_reference(temp_db, override_settings, monkeypatch):
+    import threading
+
+    from academic_paper.services import summary_service
+
     job_store = _setup(temp_db, override_settings)
+    # Hold the job running until the second POST is done; otherwise it can finish first (202, not 409) (#1072).
+    release = threading.Event()
+
+    def blocked_select():
+        release.wait(timeout=10)
+        return []
+
+    monkeypatch.setattr(summary_service, "_select_unsummarized", blocked_select)
 
     async def go():
         active: set = set()
         application = _make_app(temp_db, active)
-        resp = await _post_via_client(application)
-        assert resp.status_code == 202
-        assert len(active) == 1
-        busy = await _post_via_client(application)
-        assert busy.status_code == 409
+        try:
+            resp = await _post_via_client(application)
+            assert resp.status_code == 202
+            assert len(active) == 1
+            busy = await _post_via_client(application)
+            assert busy.status_code == 409
+        finally:
+            release.set()
         await _drain(active)
         assert [j.status for j in job_store.list_all()] == ["done"]
         assert not active
