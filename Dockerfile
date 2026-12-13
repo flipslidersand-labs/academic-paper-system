@@ -1,5 +1,5 @@
 # Stage 1: Build — install pinned deps into a virtualenv
-FROM python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12fcd0a3d74c21a5b93a54 AS builder
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS builder
 WORKDIR /build
 COPY pyproject.toml README.md requirements.lock ./
 COPY academic_paper/ ./academic_paper/
@@ -8,7 +8,7 @@ RUN python -m venv /opt/venv && \
     /opt/venv/bin/pip install --no-cache-dir --no-deps .
 
 # Stage 2: Runtime — slim image with only the venv, no build toolchain
-FROM python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12fcd0a3d74c21a5b93a54 AS runtime
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS runtime
 COPY --from=builder /opt/venv /opt/venv
 # trivy-image (CRITICAL/HIGH, fixable only) で検出された zlib1g・libzstd1(CVE-2026-124851, #897)、
 # openssl 系(CVE-2026-107494・CVE-2026-124709。QUIC の DoS)、
