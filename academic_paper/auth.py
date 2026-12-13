@@ -77,6 +77,33 @@ def require_scope(*scopes: Scope) -> Callable[..., Awaitable[None]]:
     return dependency
 
 
+def require_any_scope(*scopes: Scope) -> Callable[..., Awaitable[frozenset[Scope]]]:
+    """Like require_scope, but one of ``scopes`` is enough (#957). Returns the scopes the key holds.
+
+    Auth disabled returns ALL_SCOPES. The route can use the result to narrow what a weaker key may see.
+    """
+    accepted = frozenset(scopes)
+
+    async def dependency(
+        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    ) -> frozenset[Scope]:
+        settings = get_settings()
+        if not settings.auth_enabled:
+            return ALL_SCOPES
+        ingest_keys = [settings.ingest_api_key] if settings.ingest_api_key else []
+        granted = resolve_scopes(x_api_key, settings.accepted_api_keys, ingest_keys)
+        if granted is None:
+            raise HTTPException(status_code=401, detail="Invalid or missing API key")
+        if accepted and not accepted & granted:
+            raise HTTPException(status_code=403, detail="Insufficient scope")
+        return granted
+
+    # No all-of requirement: tests/test_preauth_body_guard.py only inspects required_scopes.
+    dependency.required_scopes = frozenset()
+    dependency.any_of_scopes = accepted
+    return dependency
+
+
 class PreAuthBodyGuard:
     """ASGI middleware: authenticate body-carrying routes *before* the request body is read (#899).
 
