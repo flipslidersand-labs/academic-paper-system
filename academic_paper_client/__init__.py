@@ -20,6 +20,12 @@ import httpx
 DEFAULT_API_URL = "http://localhost:8020"
 REQUEST_TIMEOUT = 60.0  # hybrid / nugget search embeds the query, which can take a while
 
+# Accepted values every client offers; tests/test_client_enums.py checks them against the API and the MCP types.
+SEARCH_MODES = ("nugget", "hybrid", "vector", "keyword")
+LIST_SORTS = ("ingested_at", "score")
+LIMIT_MIN = 1
+LIMIT_MAX = 100
+
 
 class ErrorKind(str, Enum):
     AUTH = "auth"
