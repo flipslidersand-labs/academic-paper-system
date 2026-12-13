@@ -323,9 +323,9 @@ def _inline_script_hashes(html: str) -> list[str]:
 
 
 def _ui_csp(index_html: str) -> str:
-    # Alpine's CDN build evaluates x-* expressions via new Function, hence 'unsafe-eval' (#734);
-    # migrating to @alpinejs/csp would remove it. style-src keeps 'unsafe-inline' for the <style> block.
-    script_src = " ".join(["'self'", "https://cdn.jsdelivr.net", "'unsafe-eval'", *_inline_script_hashes(index_html)])
+    # Alpine is the vendored @alpinejs/csp build (frontend/vendor/, served from 'self'): no 'unsafe-eval', no CDN (#1037).
+    # style-src keeps 'unsafe-inline' for the <style> block.
+    script_src = " ".join(["'self'", *_inline_script_hashes(index_html)])
     return (
         f"default-src 'self'; script-src {script_src}; style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"

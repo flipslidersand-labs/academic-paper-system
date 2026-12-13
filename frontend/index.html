@@ -4,15 +4,15 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Academic Paper System</title>
-  <!-- Pinned assets (#488): tailwind.css = tailwindcss@3.4.17 build (rebuild cmd in file header); alpinejs@3.17.4 via jsDelivr with SRI. Update version and integrity together. -->
+  <!-- Pinned assets (#488): tailwind.css = tailwindcss@3.4.17 build (rebuild cmd in file header); @alpinejs/csp@3.17.4 vendored in vendor/ (#1037, see vendor/README.md). The CSP build has no eval, so x-* attributes hold only paths and method calls; logic lives in app(). -->
   <link rel="stylesheet" href="tailwind.css">
-  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.17.4/dist/cdn.min.js" integrity="sha384-5/joNqFnRyVWzXp99bHot6RHG+EksGp+USSgZwPar7T9SD9PKKER37n/8bXBAZGd" crossorigin="anonymous"></script>
+  <script defer src="vendor/alpine-csp.min.js"></script>
   <style>
     [x-cloak] { display: none !important; }
     .line-clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   </style>
 </head>
-<body class="bg-gray-950 text-gray-100 min-h-screen" x-data="app()" x-init="init()" x-cloak>
+<body class="bg-gray-950 text-gray-100 min-h-screen" x-data="app" x-init="init()" x-cloak>
 
   <!-- Header -->
   <header class="bg-gray-900 border-b border-gray-800 px-6 py-3 flex items-center justify-between">
@@ -21,9 +21,9 @@
       <h1 class="text-base font-bold tracking-tight">Academic Paper System</h1>
     </div>
     <div class="flex gap-5 text-sm text-gray-400">
-      <span>&#x1F4C4; <span class="text-white font-semibold" x-text="stats.papers ?? '-'"></span></span>
-      <span>&#x1F9E9; <span class="text-white font-semibold" x-text="stats.chunks ?? '-'"></span> chunks</span>
-      <span>&#x1F535; <span class="text-white font-semibold" x-text="stats.qdrant_points ?? '-'"></span> vectors</span>
+      <span>&#x1F4C4; <span class="text-white font-semibold" x-text="stat('papers')"></span></span>
+      <span>&#x1F9E9; <span class="text-white font-semibold" x-text="stat('chunks')"></span> chunks</span>
+      <span>&#x1F535; <span class="text-white font-semibold" x-text="stat('qdrant_points')"></span> vectors</span>
     </div>
     <div class="flex items-center gap-2 text-sm">
       <input type="password" x-model="apiKey" @keydown.enter="saveApiKey()" placeholder="API key"
@@ -65,19 +65,19 @@
     <div x-show="listError" x-text="listError" class="text-center py-4 text-red-400 text-sm"></div>
 
     <!-- Search results -->
-    <div x-show="!loading && searched && searchResults.length === 0">
+    <div x-show="showNoResults()">
       <div class="flex items-center justify-between mb-3">
         <p class="text-xs text-gray-500">検索結果 <span class="text-gray-300">0</span> 件 &mdash; 該当なし</p>
         <button @click="clearSearch()" class="text-xs text-blue-400 hover:text-blue-300">一覧に戻る</button>
       </div>
     </div>
-    <div x-show="!loading && searchResults.length > 0">
+    <div x-show="showResults()">
       <div class="flex items-center justify-between mb-3">
         <p class="text-xs text-gray-500">検索結果 <span class="text-gray-300" x-text="searchResults.length"></span> 件 &mdash; mode: <span x-text="searchMode"></span></p>
         <button @click="clearSearch()" class="text-xs text-blue-400 hover:text-blue-300">一覧に戻る</button>
       </div>
       <div class="space-y-2">
-        <template x-for="r in searchResults" :key="r.paper_id + '-' + r.chunk_index">
+        <template x-for="r in searchResults" :key="resultKey(r)">
           <div class="bg-gray-900 border border-gray-800 hover:border-gray-600 rounded-lg p-4 transition-colors">
             <div class="flex gap-4 items-start">
               <div class="flex-1 min-w-0">
@@ -85,8 +85,8 @@
                 <div class="mt-1.5 flex gap-3 text-xs text-gray-600">
                   <span>paper <span class="text-blue-400" x-text="r.paper_id"></span></span>
                   <span>rank <span x-text="r.rank"></span></span>
-                  <span>score <span x-text="typeof r.score === 'number' ? r.score.toFixed(4) : r.score"></span></span>
-                  <span x-show="r.page_start != null">p.<span x-text="r.page_start"></span></span>
+                  <span>score <span x-text="fmtScore(r.score, 4)"></span></span>
+                  <span x-show="hasPage(r)">p.<span x-text="r.page_start"></span></span>
                 </div>
               </div>
               <button @click="openSummary(r.paper_id)" class="shrink-0 text-xs bg-gray-700 hover:bg-blue-700 px-3 py-1.5 rounded-lg transition-colors">要約</button>
@@ -97,7 +97,7 @@
     </div>
 
     <!-- Paper list -->
-    <div x-show="!loading && !searched">
+    <div x-show="showList()">
       <div class="flex items-center justify-between mb-3">
         <p class="text-xs text-gray-500">全 <span class="text-gray-300" x-text="total"></span> 件</p>
         <div class="flex items-center gap-2">
@@ -105,13 +105,13 @@
           <button
             @click="toggleSort()"
             class="text-xs px-3 py-1.5 rounded-lg border transition-colors"
-            :class="sort === 'score' ? 'border-blue-500 text-blue-400 bg-blue-950' : 'border-gray-700 text-gray-400 bg-gray-800 hover:bg-gray-700'"
+            :class="sortClass()"
           >
-            <span x-text="sort === 'score' ? '&#x2B50; スコア順' : '新着順'"></span>
+            <span x-text="sortLabel()"></span>
           </button>
-          <button @click="prevPage()" :disabled="offset === 0" class="text-xs px-3 py-1.5 bg-gray-800 rounded-lg disabled:opacity-30 hover:bg-gray-700 transition-colors">&#x2190; 前</button>
-          <span class="text-xs text-gray-600" x-text="(Math.floor(offset/limit)+1) + ' / ' + (Math.ceil(total/limit) || 1)"></span>
-          <button @click="nextPage()" :disabled="offset + limit >= total" class="text-xs px-3 py-1.5 bg-gray-800 rounded-lg disabled:opacity-30 hover:bg-gray-700 transition-colors">次 &#x2192;</button>
+          <button @click="prevPage()" :disabled="isFirstPage()" class="text-xs px-3 py-1.5 bg-gray-800 rounded-lg disabled:opacity-30 hover:bg-gray-700 transition-colors">&#x2190; 前</button>
+          <span class="text-xs text-gray-600" x-text="pageLabel()"></span>
+          <button @click="nextPage()" :disabled="isLastPage()" class="text-xs px-3 py-1.5 bg-gray-800 rounded-lg disabled:opacity-30 hover:bg-gray-700 transition-colors">次 &#x2192;</button>
         </div>
       </div>
       <div class="space-y-2">
@@ -120,29 +120,29 @@
             <div class="flex gap-4 items-start">
               <div class="flex-1 min-w-0">
                 <div class="flex items-center gap-2 mb-1">
-                  <h3 class="text-sm font-medium truncate" x-text="p.title || p.file_name"></h3>
+                  <h3 class="text-sm font-medium truncate" x-text="paperTitle(p)"></h3>
                   <!-- Score badge -->
                   <span
-                    x-show="p.score != null"
+                    x-show="hasScore(p)"
                     class="shrink-0 text-xs font-mono px-1.5 py-0.5 rounded"
-                    :class="p.score >= 0.7 ? 'bg-green-900 text-green-400' : p.score >= 0.4 ? 'bg-yellow-900 text-yellow-400' : 'bg-gray-800 text-gray-500'"
-                    x-text="p.score != null ? p.score.toFixed(2) : ''"
+                    :class="scoreClass(p)"
+                    x-text="fmtScore(p.score, 2)"
                   ></span>
                 </div>
                 <div class="flex flex-wrap items-center gap-2 text-xs text-gray-500">
-                  <span x-show="p.authors?.length" x-text="p.authors.slice(0,2).join(', ') + (p.authors.length > 2 ? ' et al.' : '')"></span>
+                  <span x-show="authorsText(p)" x-text="authorsText(p)"></span>
                   <span x-show="p.published_date" class="text-gray-600" x-text="p.published_date"></span>
-                  <template x-for="cat in (p.categories || []).slice(0,4)" :key="cat">
+                  <template x-for="cat in topCategories(p)" :key="cat">
                     <span class="bg-gray-800 text-gray-400 px-2 py-0.5 rounded text-xs" x-text="cat"></span>
                   </template>
-                  <span class="ml-auto text-xs" :class="p.status === 'indexed' ? 'text-green-500' : 'text-yellow-500'" x-text="p.status"></span>
+                  <span class="ml-auto text-xs" :class="statusClass(p)" x-text="p.status"></span>
                 </div>
               </div>
               <button @click="openSummary(p.id)" class="shrink-0 text-xs bg-gray-700 hover:bg-blue-700 px-3 py-1.5 rounded-lg transition-colors">要約</button>
             </div>
           </div>
         </template>
-        <div x-show="papers.length === 0" class="text-center py-12 text-gray-600 text-sm">論文がありません</div>
+        <div x-show="noPapers()" class="text-center py-12 text-gray-600 text-sm">論文がありません</div>
       </div>
     </div>
   </main>
@@ -157,45 +157,45 @@
     x-transition:leave-start="opacity-100"
     x-transition:leave-end="opacity-0"
     class="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
-    @click.self="modal.open = false"
-    @keydown.escape.window="modal.open = false"
+    @click.self="closeModal()"
+    @keydown.escape.window="closeModal()"
   >
     <div class="bg-gray-900 border border-gray-700 rounded-xl w-full max-w-2xl max-h-[82vh] overflow-y-auto">
       <div class="flex items-center justify-between px-6 py-4 border-b border-gray-800 sticky top-0 bg-gray-900">
-        <h2 class="font-semibold text-sm truncate pr-4" x-text="modal.title || '要約'"></h2>
-        <button @click="modal.open = false" class="text-gray-500 hover:text-white text-lg leading-none shrink-0">&#x2715;</button>
+        <h2 class="font-semibold text-sm truncate pr-4" x-text="modalTitle()"></h2>
+        <button @click="closeModal()" class="text-gray-500 hover:text-white text-lg leading-none shrink-0">&#x2715;</button>
       </div>
       <div class="px-6 py-4">
         <div x-show="modal.loading" class="text-center py-10 text-gray-500 text-sm">生成中...</div>
         <div x-show="modal.error" class="text-red-400 text-sm py-4" x-text="modal.error"></div>
-        <div x-show="!modal.loading && !modal.error && modal.summary" class="space-y-5 text-sm">
+        <div x-show="showSummary()" class="space-y-5 text-sm">
           <div>
             <p class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">目的・研究課題</p>
-            <p class="text-gray-300 leading-relaxed" x-text="modal.summary?.objective"></p>
+            <p class="text-gray-300 leading-relaxed" x-text="summaryField('objective')"></p>
           </div>
           <div>
             <p class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">手法</p>
-            <p class="text-gray-300 leading-relaxed" x-text="modal.summary?.method"></p>
+            <p class="text-gray-300 leading-relaxed" x-text="summaryField('method')"></p>
           </div>
           <div>
             <p class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">結果</p>
-            <p class="text-gray-300 leading-relaxed" x-text="modal.summary?.results"></p>
+            <p class="text-gray-300 leading-relaxed" x-text="summaryField('results')"></p>
           </div>
           <div>
             <p class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">限界・今後の課題</p>
-            <p class="text-gray-300 leading-relaxed" x-text="modal.summary?.limitations"></p>
+            <p class="text-gray-300 leading-relaxed" x-text="summaryField('limitations')"></p>
           </div>
-          <div x-show="modal.summary?.keywords?.length">
+          <div x-show="summaryKeywords().length">
             <p class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">キーワード</p>
             <div class="flex flex-wrap gap-1.5">
-              <template x-for="kw in modal.summary?.keywords || []" :key="kw">
+              <template x-for="kw in summaryKeywords()" :key="kw">
                 <span class="bg-gray-800 text-blue-400 text-xs px-2.5 py-1 rounded-full" x-text="kw"></span>
               </template>
             </div>
           </div>
           <div class="pt-3 border-t border-gray-800 flex items-center justify-between text-xs text-gray-600">
-            <span x-text="'model: ' + modal.summary?.model"></span>
-            <span x-text="modal.summary?.cached ? 'cached' : 'generated'"></span>
+            <span x-text="modelLabel()"></span>
+            <span x-text="cachedLabel()"></span>
           </div>
         </div>
       </div>
@@ -203,6 +203,8 @@
   </div>
 
   <script>
+    // Registered on alpine:init (fires before the deferred Alpine bundle starts); the CSP build resolves x-data="app" by name.
+    document.addEventListener('alpine:init', () => Alpine.data('app', app));
     function app() {
       return {
         stats: {},
@@ -357,6 +359,45 @@
         nextPage() {
           if (this.offset + this.limit < this.total) { this.offset += this.limit; this.loadPapers(); }
         },
+
+        // View helpers: the Alpine CSP build cannot evaluate operators/optional chaining in x-* attributes,
+        // so every compound expression lives here and the template only references these by name (#1037).
+        stat(key) { return this.stats[key] ?? '-'; },
+        showNoResults() { return !this.loading && this.searched && this.searchResults.length === 0; },
+        showResults() { return !this.loading && this.searchResults.length > 0; },
+        showList() { return !this.loading && !this.searched; },
+        noPapers() { return this.papers.length === 0; },
+        resultKey(r) { return r.paper_id + '-' + r.chunk_index; },
+        hasPage(r) { return r.page_start != null; },
+        fmtScore(v, digits) { return typeof v === 'number' ? v.toFixed(digits) : (v ?? ''); },
+        hasScore(p) { return p.score != null; },
+        scoreClass(p) {
+          if (p.score >= 0.7) return 'bg-green-900 text-green-400';
+          return p.score >= 0.4 ? 'bg-yellow-900 text-yellow-400' : 'bg-gray-800 text-gray-500';
+        },
+        sortClass() {
+          return this.sort === 'score'
+            ? 'border-blue-500 text-blue-400 bg-blue-950'
+            : 'border-gray-700 text-gray-400 bg-gray-800 hover:bg-gray-700';
+        },
+        sortLabel() { return this.sort === 'score' ? '⭐ スコア順' : '新着順'; },
+        isFirstPage() { return this.offset === 0; },
+        isLastPage() { return this.offset + this.limit >= this.total; },
+        pageLabel() { return (Math.floor(this.offset / this.limit) + 1) + ' / ' + (Math.ceil(this.total / this.limit) || 1); },
+        paperTitle(p) { return p.title || p.file_name; },
+        authorsText(p) {
+          const a = p.authors || [];
+          return a.length ? a.slice(0, 2).join(', ') + (a.length > 2 ? ' et al.' : '') : '';
+        },
+        topCategories(p) { return (p.categories || []).slice(0, 4); },
+        statusClass(p) { return p.status === 'indexed' ? 'text-green-500' : 'text-yellow-500'; },
+        closeModal() { this.modal.open = false; },
+        modalTitle() { return this.modal.title || '要約'; },
+        showSummary() { return !this.modal.loading && !this.modal.error && !!this.modal.summary; },
+        summaryField(key) { return this.modal.summary ? this.modal.summary[key] : undefined; },
+        summaryKeywords() { return (this.modal.summary && this.modal.summary.keywords) || []; },
+        modelLabel() { return 'model: ' + this.summaryField('model'); },
+        cachedLabel() { return this.summaryField('cached') ? 'cached' : 'generated'; },
       };
     }
   </script>
