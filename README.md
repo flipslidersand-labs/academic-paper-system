@@ -152,7 +152,7 @@ scoring (`POST /papers/score-all`). The schedule and runner are defined there, n
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| `.github/workflows/ci.yml` | push / pull_request to `main`, manual | `test` (pytest + ruff via the shared reusable workflow, coverage threshold 71%), `docker-build` (compose validation and image build), `gitleaks` (secret scan). ruff is pinned, see "ruff version pin" |
+| `.github/workflows/ci.yml` | push / pull_request to `main`, manual | `test` (pytest + ruff via the shared reusable workflow, coverage threshold 94%), `docker-build` (compose validation and image build), `gitleaks` (secret scan). ruff is pinned, see "ruff version pin" |
 | `.github/workflows/license-check.yml` | push, pull_request | `pip-licenses` allow-list check for runtime and dev installs; `fpdf2` is the only exception, see "Third-party licenses" |
 | `.github/workflows/lock-update.yml` | weekly cron (Mon 03:00 JST) + manual | Runs `scripts/update-lock.sh --upgrade` and opens a PR with the new `requirements.lock`. CI is started explicitly via `workflow_dispatch`, because pushes made with `GITHUB_TOKEN` do not trigger workflows |
 | `.github/workflows/vuln-scan.yml` | push, pull_request, weekly cron (Mon 03:00 UTC), manual | `pip-audit` on the hash-pinned `requirements.lock` plus a Trivy scan of the Docker image (#350) |

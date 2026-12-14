@@ -24,11 +24,13 @@ jobs:
     # Re-pinned (#883): 7669aed3 -> 12bd8934 (same content; 12bd8934 is the current pin).
     uses: flipslidersand-labs/qa-workflows/.github/workflows/python-test.yml@12bd89340d2f4a027fe4680583d2c82c602b6725
     with:
-      # scripts/ は academic_paper と合算計測される (pyproject.toml
-      # [tool.coverage.run] source, #240)。合算実測は約76%。実測との差が
-      # 最低3〜5pt空くように71に設定 (#268)。次にscripts/が増えて実測が
-      # 動く際も、この差を割らないよう閾値を追随させること。
-      coverage-threshold: 71
+      # python-test.yml は pytest --cov=. で測る (CLI の --cov が pyproject.toml の
+      # [tool.coverage.run] source を上書きする)。範囲はリポ全体 (tests/ 等は
+      # omit) で、academic_paper・scripts に加え academic_paper_client /
+      # academic_paper_cli / academic_paper_mcp も入る (#1075)。2026-12-15 の
+      # main の実測は 98.22% (branch 込み)。実測との差が 3〜5pt 空くように 94 に
+      # 設定 (#268)。実測が動いたら、この差を割らないよう閾値を追随させること。
+      coverage-threshold: 94
       # Pin ruff so an upstream ruff release can't break lint mid-PR.
       ruff-version: "0.16.8"
       # requirements.lock (Dockerイメージが実際に使うピン留め版) を先に
