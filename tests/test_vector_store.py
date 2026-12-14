@@ -1,4 +1,5 @@
 import asyncio
+import uuid
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -14,6 +15,22 @@ def test_make_qdrant_id_is_deterministic():
     id1 = make_qdrant_id("abc123", 0)
     id2 = make_qdrant_id("abc123", 0)
     assert id1 == id2, "make_qdrant_id should produce deterministic UUIDs"
+
+
+def test_make_qdrant_id_golden_value():
+    """既知の入力に対する ID を固定値で検証する。
+
+    この値を変える(PAPER_NS や書式 "{file_hash}:{chunk_index}" の変更)と、
+    既存の Qdrant の点と新しい点の ID が一致せず、古い点が孤立する。
+    """
+    assert make_qdrant_id("abc", 0) == "2cb1670e-e540-5a7e-ac6d-3b88c9bb70d7"
+
+
+def test_make_qdrant_id_varies_with_inputs_and_is_valid_uuid():
+    base = make_qdrant_id("abc", 0)
+    assert make_qdrant_id("abc", 1) != base
+    assert make_qdrant_id("abd", 0) != base
+    assert str(uuid.UUID(base)) == base
 
 
 def test_ensure_collection_creates_when_missing():
