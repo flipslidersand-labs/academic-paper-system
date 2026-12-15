@@ -552,14 +552,10 @@ def _addrinfo(ip):
         "::ffff:127.0.0.1",
         "100.64.0.1",
         "0.0.0.0",
-        pytest.param(
-            "224.0.0.1",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=pytest.fail.Exception,
-                reason="production gap: ipaddress treats 224.0.0.1 as is_global, so _resolve_safe lets multicast through",
-            ),
-        ),
+        # Multicast is is_global=True in ipaddress, so the guard must refuse it explicitly.
+        "224.0.0.1",
+        "ff02::1",
+        "::ffff:224.0.0.1",
         "fe80::1%lo",
     ],
 )

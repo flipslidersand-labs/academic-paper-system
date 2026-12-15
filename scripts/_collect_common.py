@@ -64,7 +64,7 @@ def _resolve_safe(host: str, port: int) -> list:
     """Resolve *host* and return only the globally-routable addrinfo results.
 
     Raise ValueError when the host doesn't resolve or resolves to nothing
-    but private/loopback/link-local addresses (e.g. the 169.254.169.254
+    but private/loopback/link-local/multicast addresses (e.g. the 169.254.169.254
     cloud metadata endpoint). *port* must match the port that will actually
     be connected to, so the returned addrinfo tuples are directly reusable
     by ``_pin_resolution`` for the real connection (#278) instead of
@@ -75,7 +75,9 @@ def _resolve_safe(host: str, port: int) -> list:
         addrinfos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
         raise ValueError(f"Could not resolve host {host!r}: {exc}") from exc
-    safe = [info for info in addrinfos if ipaddress.ip_address(info[4][0]).is_global]
+    addrs = ((info, ipaddress.ip_address(info[4][0])) for info in addrinfos)
+    # ipaddress reports multicast (224.0.0.0/4, ff00::/8) as is_global, so refuse it explicitly (#1073).
+    safe = [info for info, addr in addrs if addr.is_global and not addr.is_multicast]
     if not safe:
         raise ValueError(f"Refusing to fetch URL resolving to non-public address(es): {host}")
     return safe
