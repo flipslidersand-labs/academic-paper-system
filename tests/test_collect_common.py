@@ -539,6 +539,54 @@ def test_resolve_safe_rejects_only_non_global_and_filters_mixed(monkeypatch):
     assert _resolve_safe("mixed.example", 443) == [ai("8.8.8.8")]
 
 
+def _addrinfo(ip):
+    family = socket.AF_INET6 if ":" in ip else socket.AF_INET
+    sockaddr = (ip, 443, 0, 0) if family == socket.AF_INET6 else (ip, 443)
+    return (family, socket.SOCK_STREAM, 6, "", sockaddr)
+
+
+@pytest.mark.parametrize(
+    "ip",
+    [
+        "::1",
+        "::ffff:127.0.0.1",
+        "100.64.0.1",
+        "0.0.0.0",
+        # Multicast is is_global=True in ipaddress, so the guard must refuse it explicitly.
+        "224.0.0.1",
+        "ff02::1",
+        "::ffff:224.0.0.1",
+        "fe80::1%lo",
+    ],
+)
+def test_resolve_safe_rejects_non_global_address_forms(monkeypatch, ip):
+    """#1073: IPv6 loopback, IPv4-mapped, CGNAT, unspecified, multicast and scoped link-local are refused."""
+    from _collect_common import _resolve_safe
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [_addrinfo(ip)])
+    with pytest.raises(ValueError, match="non-public address"):
+        _resolve_safe("internal.example", 443)
+
+
+def test_resolve_safe_mixed_public_and_non_global_keeps_only_public(monkeypatch):
+    """#1073: a response mixing public and non-global addresses returns only the public ones."""
+    from _collect_common import _resolve_safe
+
+    public = [_addrinfo("93.184.216.34"), _addrinfo("2606:2800:220:1:248:1893:25c8:1946")]
+    bad = [_addrinfo(ip) for ip in ("::1", "::ffff:127.0.0.1", "100.64.0.1", "0.0.0.0", "fe80::1%lo")]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [bad[0], public[0], *bad[1:], public[1]])
+    assert _resolve_safe("mixed.example", 443) == public
+
+
+def test_resolve_safe_allows_public_ipv6(monkeypatch):
+    """#1073: a globally routable IPv6 address passes the guard."""
+    from _collect_common import _resolve_safe
+
+    v6 = [_addrinfo("2606:2800:220:1:248:1893:25c8:1946")]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: v6)
+    assert _resolve_safe("v6.example", 443) == v6
+
+
 def test_download_pdf_pins_resolution_during_fetch():
     """download_pdf must pin socket.getaddrinfo so the client's own connect
     can't re-resolve a rebinding domain to a different (private) address."""
