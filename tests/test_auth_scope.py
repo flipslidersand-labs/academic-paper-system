@@ -127,3 +127,58 @@ def test_legacy_auth_aliases_removed():
 
     assert not hasattr(auth, "verify_api_key")
     assert not hasattr(auth, "_require_authenticated")
+
+
+# --- GET /jobs/{id} for an ingest-only key (#957) ---
+
+
+@pytest.fixture
+def jobs_client():
+    from academic_paper.routers.jobs import router
+
+    app = FastAPI()
+    app.include_router(router)
+    return TestClient(app)
+
+
+def _ingest_only():
+    return (
+        patch.object(get_settings(), "api_key", "full"),
+        patch.object(get_settings(), "api_keys", ""),
+        patch.object(get_settings(), "ingest_api_key", "ing"),
+    )
+
+
+def _new_job(kind):
+    from academic_paper.jobs import Job, job_store
+
+    job = Job(id=f"job-{kind}", status="pending", kind=kind)
+    job_store._jobs[job.id] = job  # conftest clears the store; no SQLite needed
+    return job.id
+
+
+def test_ingest_key_can_get_own_ingest_job(jobs_client):
+    job_id = _new_job("ingest")
+    p1, p2, p3 = _ingest_only()
+    with p1, p2, p3:
+        r = jobs_client.get(f"/jobs/{job_id}", headers=_h("ing"))
+        assert r.status_code == 200
+        assert r.json()["id"] == job_id
+        assert jobs_client.get(f"/jobs/{job_id}", headers=_h("full")).status_code == 200
+        assert jobs_client.get(f"/jobs/{job_id}", headers=_h("bad")).status_code == 401
+
+
+def test_ingest_key_cannot_list_jobs(jobs_client):
+    p1, p2, p3 = _ingest_only()
+    with p1, p2, p3:
+        assert jobs_client.get("/jobs", headers=_h("ing")).status_code == 403
+
+
+def test_ingest_key_cannot_get_summarize_job(jobs_client):
+    job_id = _new_job("summarize-all")
+    p1, p2, p3 = _ingest_only()
+    with p1, p2, p3:
+        assert jobs_client.get(f"/jobs/{job_id}", headers=_h("ing")).status_code == 403
+        assert jobs_client.get("/jobs/missing", headers=_h("ing")).status_code == 403
+        assert jobs_client.get(f"/jobs/{job_id}", headers=_h("full")).status_code == 200
+        assert jobs_client.get("/jobs/missing", headers=_h("full")).status_code == 404
