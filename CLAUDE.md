@@ -63,7 +63,7 @@ uvicorn academic_paper.server:app --reload --port 8020
 
 認証: `API_KEY` 環境変数が設定されている場合、「要」のエンドポイントは `X-API-Key` ヘッダーが必須 (不一致は 401)。`API_KEY`/`API_KEYS` が両方空で `AUTH_DISABLED=true` も未指定なら起動拒否 (fail-closed, #646)。キー無しで起動するには `AUTH_DISABLED=true` を明示する(許可するのは「キー無しでの起動」だけで、キーを 1 つでも設定していれば認証は有効のまま)。
 
-事前認証ガード (`PreAuthBodyGuard`, `academic_paper/auth.py`, #899/#900): 本文を持つルート (現状 `POST /papers/ingest` のみ) は、本文を読む前にヘッダーだけで認証する (401/403/413)。対象は手書きの表 `GUARDED` で、本文付きルートや ingest スコープのルートを足して表に載せ忘れると `tests/test_preauth_body_guard.py::test_every_body_route_with_ingest_scope_is_guarded` が落ちる。
+事前認証ガード (`PreAuthBodyGuard`, `academic_paper/auth.py`, #899/#900): 本文を持つルート (現状 `POST /papers/ingest` のみ) は、本文を読む前にヘッダーだけで認証する (401/403/413)。認証後は Content-Length が上限 (`max_upload_mb` + 1 MiB) 超なら 413、Content-Length 無し (chunked)・過小申告でも受信バイトを数えて同じ上限を超えた時点で 413 にして読み取りを打ち切る (#929)。対象は手書きの表 `GUARDED` で、本文付きルートや ingest スコープのルートを足して表に載せ忘れると `tests/test_preauth_body_guard.py::test_every_body_route_with_ingest_scope_is_guarded` が落ちる。
 
 | Method | Path | 認証 | 概要 |
 |--------|------|------|------|
