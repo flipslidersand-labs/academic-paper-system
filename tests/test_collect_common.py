@@ -650,6 +650,161 @@ def ipaddress_is_global(ip: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# #892: the host that is validated and pinned must be the name httpx resolves.
+# httpx IDNA-encodes a non-ASCII host before the lookup, while
+# urlsplit().hostname keeps it in Unicode, so the two can name different things.
+# ---------------------------------------------------------------------------
+
+
+def _closed_loopback_port() -> int:
+    """A loopback TCP port with no listener (bound, then closed), so a connect is refused at once."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def test_download_pdf_validates_the_name_httpx_resolves_for_idn_host(monkeypatch):
+    """#892: with a real httpx client, the name vetted by _resolve_safe is the one httpx looks up.
+
+    ``faß.example`` is the sharp case: the stdlib resolver maps it to ``fass.example`` while
+    httpx connects to ``xn--fa-hia.example``. Vetting the Unicode host therefore vets another
+    domain, and httpx's own lookup misses the pin and reaches the resolver unvalidated.
+    """
+    port = _closed_loopback_port()
+    url = f"http://faß.example:{port}/p.pdf"
+    connect_name = httpx.URL(url).raw_host.decode("ascii")  # the name httpx hands to the resolver
+    validated = []
+    unpinned_lookups = []
+
+    def _recording_resolve_safe(host, checked_port):
+        # Validation "passes", and the connection is aimed at the closed port.
+        validated.append((host, checked_port))
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+
+    def _recording_resolver(node, *args, **kwargs):
+        # The resolver _pin_resolution falls through to for any name it did not pin.
+        unpinned_lookups.append(node)
+        raise socket.gaierror(socket.EAI_NONAME, f"lookup escaped the pin: {node!r}")
+
+    monkeypatch.setattr("_collect_common._resolve_safe", _recording_resolve_safe)
+    monkeypatch.setattr(socket, "getaddrinfo", _recording_resolver)
+
+    with httpx.Client(trust_env=False) as client:
+        # A refused connection and a failed lookup both surface as ConnectError, so the
+        # assertion below is what tells a pinned connect from an escaped lookup.
+        with pytest.raises(httpx.ConnectError):
+            with download_pdf(client, url):
+                pytest.fail("nothing listens on the port, so no PDF can be yielded")
+
+    assert {"validated": validated, "unpinned_lookups": unpinned_lookups} == {
+        "validated": [(connect_name, port)],
+        "unpinned_lookups": [],
+    }
+
+
+def test_download_pdf_pins_the_name_httpx_resolves_on_idn_redirect_hop(monkeypatch):
+    """#892: a redirect hop to an IDN host is validated and pinned under the name httpx resolves.
+
+    ``test_download_pdf_pins_resolution_during_fetch`` hard-codes the name its fake client looks
+    up; this one derives it from the URL the way httpx does, so a mismatch cannot hide.
+    """
+    public = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 80))]
+    resolver_calls = []
+    streamed = []
+    in_stream = {}
+
+    def _recording_resolver(node, *args, **kwargs):
+        resolver_calls.append(node)
+        return list(public)
+
+    monkeypatch.setattr(socket, "getaddrinfo", _recording_resolver)
+
+    class _FakeClient:
+        trust_env = False
+
+        def stream(self, method, url, **kwargs):
+            streamed.append(url)
+            if len(streamed) == 1:
+                return _fake_redirect_resp("http://bücher.example/next.pdf")
+            # The lookup httpx makes on connect: the IDNA-encoded raw_host, not urlsplit().hostname.
+            name = httpx.URL(url).raw_host.decode("ascii")
+            in_stream["name"] = name
+            in_stream["addrinfo"] = socket.getaddrinfo(name, 80, type=socket.SOCK_STREAM)
+            return _fake_final_resp(b"%PDF-ok")
+
+    with download_pdf(_FakeClient(), "http://example.com/start") as path:
+        assert Path(path).read_bytes() == b"%PDF-ok"
+
+    # One validating lookup per hop, the second under httpx's name. The lookup made inside
+    # stream() is answered by the pin, so a third call never reaches the resolver.
+    assert resolver_calls == ["example.com", "xn--bcher-kva.example"]
+    assert in_stream == {"name": "xn--bcher-kva.example", "addrinfo": public}
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.com/a.pdf",
+        "http://EXAMPLE.com/a.pdf",
+        "http://example.com./a.pdf",
+        "http://bücher.example/a.pdf",
+        "http://faß.example/a.pdf",
+        "http://xn--bcher-kva.example/a.pdf",
+        "http://93.184.216.34/a.pdf",
+        "http://[2606:2800:220:1:248:1893:25c8:1946]/a.pdf",
+    ],
+    ids=["ascii", "uppercase", "trailing-dot", "idn-umlaut", "idn-eszett", "punycode", "ipv4-literal", "ipv6-literal"],
+)
+def test_split_safe_url_host_is_the_name_httpx_resolves(url):
+    """#892 invariant: _split_safe_url returns exactly the host string httpx resolves on connect."""
+    from _collect_common import _split_safe_url
+
+    assert _split_safe_url(url)[0] == httpx.URL(url).raw_host.decode("ascii")
+
+
+@pytest.mark.parametrize(
+    ("url", "port"),
+    [
+        ("http://example.com/a.pdf", 80),
+        ("https://example.com/a.pdf", 443),
+        ("http://example.com:8080/a.pdf", 8080),
+        ("https://example.com:8443/a.pdf", 8443),
+        ("https://bücher.example/a.pdf", 443),
+        ("http://bücher.example:8080/a.pdf", 8080),
+        ("http://[2606:2800:220:1:248:1893:25c8:1946]:8080/a.pdf", 8080),
+    ],
+)
+def test_split_safe_url_port_defaults_are_unchanged(url, port):
+    """#892: the port stays the scheme default (http 80, https 443) unless the URL names one."""
+    from _collect_common import _split_safe_url
+
+    assert _split_safe_url(url)[1] == port
+
+
+def test_download_pdf_host_idna_cannot_encode_is_value_error(monkeypatch):
+    """#892: a host IDNA cannot encode ends in ValueError (httpx.InvalidURL must not leak) and is never fetched."""
+    url = "http://" + "ü" * 64 + ".example/p.pdf"  # one 64-character label, over the 63-octet limit
+
+    def _stdlib_like_resolver(node, *args, **kwargs):
+        # socket.getaddrinfo IDNA-encodes a str name before any lookup, which is where an
+        # over-long label fails (UnicodeError, a ValueError). Do the same without real DNS.
+        node.encode("idna")
+        raise socket.gaierror(socket.EAI_NONAME, f"unexpected lookup in test: {node!r}")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _stdlib_like_resolver)
+
+    class _FakeClient:
+        trust_env = False
+
+        def stream(self, method, url, **kwargs):
+            pytest.fail("a host that cannot be encoded must be refused before any request")
+
+    with pytest.raises(ValueError):
+        with download_pdf(_FakeClient(), url):
+            pytest.fail("download_pdf must not yield a path for a host that cannot be encoded")
+
+
+# ---------------------------------------------------------------------------
 # ingest_pdf
 # ---------------------------------------------------------------------------
 

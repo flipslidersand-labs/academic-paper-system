@@ -128,11 +128,19 @@ def assert_safe_url(url: str) -> None:
 
 
 def _split_safe_url(url: str) -> tuple[str, int]:
-    """Validate scheme/host and return (host, port) for *url*, or raise ValueError."""
+    """Validate scheme/host and return (host, port) for *url*, or raise ValueError.
+
+    *host* is the name the HTTP client will look up, not the one written in the URL: httpx
+    IDNA-encodes a non-ASCII host before resolving it, so validating and pinning the Unicode
+    form would check one name while the connection resolves another, unpinned (#892).
+    """
     parts = urlsplit(url)
     if parts.scheme not in _ALLOWED_SCHEMES:
         raise ValueError(f"Refusing to fetch URL with disallowed scheme {parts.scheme!r}: {url}")
-    host = parts.hostname
+    try:
+        host = httpx.URL(url).raw_host.decode("ascii")
+    except httpx.InvalidURL as exc:
+        raise ValueError(f"Refusing to fetch URL the HTTP client cannot parse ({exc}): {url}") from exc
     if not host:
         raise ValueError(f"Refusing to fetch URL with no host: {url}")
     port = parts.port or (443 if parts.scheme == "https" else 80)
