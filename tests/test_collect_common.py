@@ -568,6 +568,40 @@ def test_resolve_safe_rejects_non_global_address_forms(monkeypatch, ip):
         _resolve_safe("internal.example", 443)
 
 
+@pytest.mark.parametrize(
+    "ip",
+    [
+        "::127.0.0.1",  # IPv4-compatible (::/96) -> 127.0.0.1
+        "::ffff:0:127.0.0.1",  # IPv4-translated (::ffff:0:0:0/96) -> 127.0.0.1
+        "64:ff9b::7f00:1",  # NAT64 well-known prefix (64:ff9b::/96) -> 127.0.0.1
+        "64:ff9b::a9fe:a9fe",  # NAT64 -> 169.254.169.254 (cloud metadata)
+        "64:ff9b::a00:1",  # NAT64 -> 10.0.0.1
+    ],
+)
+def test_resolve_safe_rejects_ipv6_embedding_non_public_ipv4(monkeypatch, ip):
+    """#892: an IPv6 address embedding a non-public IPv4 one is refused, although ipaddress reports is_global."""
+    from _collect_common import _resolve_safe
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [_addrinfo(ip)])
+    with pytest.raises(ValueError, match="non-public address"):
+        _resolve_safe("internal.example", 443)
+
+
+@pytest.mark.parametrize(
+    "ip",
+    [
+        "::ffff:93.184.216.34",  # IPv4-mapped public address
+        "64:ff9b::5db8:d822",  # NAT64 -> 93.184.216.34; behind DNS64 every IPv4-only host resolves like this
+    ],
+)
+def test_resolve_safe_allows_ipv6_embedding_public_ipv4(monkeypatch, ip):
+    """#892: the embedded-IPv4 check must not over-block; a public embedded address is returned unchanged."""
+    from _collect_common import _resolve_safe
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [_addrinfo(ip)])
+    assert _resolve_safe("dns64.example", 443) == [_addrinfo(ip)]
+
+
 def test_resolve_safe_mixed_public_and_non_global_keeps_only_public(monkeypatch):
     """#1073: a response mixing public and non-global addresses returns only the public ones."""
     from _collect_common import _resolve_safe
