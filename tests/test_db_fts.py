@@ -250,3 +250,93 @@ def test_fts_operator_injection_is_neutralized(temp_db):
     results = search_fts(conn, "alpha OR zzzmissing", limit=10)
     assert results == []
     conn.close()
+
+
+def _save_indexed_paper(conn, file_hash, texts):
+    """Save an indexed paper with one chunk per text; return the paper id."""
+    paper_id = save_paper(conn, file_name=f"{file_hash}.pdf", file_hash=file_hash, title="T")
+    update_paper_status(conn, paper_id, "indexed")
+    save_chunks(
+        conn,
+        paper_id,
+        [
+            {
+                "text": text,
+                "page_start": 1,
+                "page_end": 1,
+                "chunk_index": index,
+                "qdrant_id": f"q-{file_hash}-{index}",
+                "token_count": len(text.split()),
+            }
+            for index, text in enumerate(texts)
+        ],
+    )
+    return paper_id
+
+
+@pytest.mark.parametrize(
+    ("nul_query", "spaced_query"),
+    [
+        ("alpha\x00beta", "alpha beta"),
+        ("alpha\x00", "alpha"),
+        ("alpha\x00\x00beta", "alpha beta"),
+    ],
+)
+def test_escape_fts5_query_treats_nul_as_token_separator(nul_query, spaced_query):
+    """NUL separates tokens exactly like whitespace does (it is not dropped or kept)."""
+    assert escape_fts5_query(nul_query) == escape_fts5_query(spaced_query)
+
+
+def test_escape_fts5_query_output_has_no_nul():
+    """The MATCH expression never carries a NUL, wherever it sits in the input."""
+    assert "\x00" not in escape_fts5_query('\x00say\x00"hi"\x00')
+
+
+def test_escape_fts5_query_nul_only_is_blank():
+    """A query made only of NUL is blank input: the match-nothing literal."""
+    assert escape_fts5_query("\x00") == '""'
+
+
+def test_escape_fts5_query_keeps_other_control_chars_in_token():
+    """Only NUL becomes a separator: other non-whitespace control chars stay in the token."""
+    assert escape_fts5_query("a\x01b") == '"a\x01b"'
+
+
+@pytest.mark.parametrize("nul_query", ["machine\x00learning", "\x00", "machine\x00"])
+def test_fts_search_handles_nul_without_error(temp_db, nul_query):
+    """A NUL in the query must not raise: FTS5 reads the MATCH expression as a C string."""
+    init_db(temp_db)
+    conn = get_connection(temp_db)
+    _save_indexed_paper(conn, "h-nul-err", ["ordinary machine learning content"])
+
+    # Must not raise sqlite3.OperationalError (unterminated string)
+    results = search_fts(conn, nul_query, limit=10)
+    assert isinstance(results, list)
+    conn.close()
+
+
+def test_fts_search_nul_only_query_returns_empty(temp_db):
+    """A NUL-only query matches nothing, like a blank query."""
+    init_db(temp_db)
+    conn = get_connection(temp_db)
+    _save_indexed_paper(conn, "h-nul-only", ["ordinary machine learning content"])
+
+    assert search_fts(conn, "\x00", limit=10) == []
+    conn.close()
+
+
+def test_fts_search_nul_joined_terms_match_like_space_joined(temp_db):
+    """Two terms joined by NUL are ANDed: same hits as the space-joined query."""
+    init_db(temp_db)
+    conn = get_connection(temp_db)
+    both = "retrieval quality depends on the neural encoder"
+    _save_indexed_paper(conn, "h-nul-and", [both, "neural networks only", "retrieval pipelines only"])
+
+    nul_hits = search_fts(conn, "neural\x00retrieval", limit=10)
+    spaced_hits = search_fts(conn, "neural retrieval", limit=10)
+
+    # The two terms are neither adjacent nor in query order in the matching chunk,
+    # so only an AND of two separate terms (not one phrase) can hit it.
+    assert [r["text"] for r in nul_hits] == [both]
+    assert [r["chunk_id"] for r in nul_hits] == [r["chunk_id"] for r in spaced_hits]
+    conn.close()

@@ -480,8 +480,12 @@ def escape_fts5_query(query: str) -> str:
     operators (AND/OR/NEAR/``*``, ``column:`` filters) or trigger fts5 syntax
     errors via unbalanced quotes. Multi-word input keeps its implicit-AND
     semantics. Returns ``'""'`` (matches nothing) for blank input.
+
+    NUL is treated as whitespace: FTS5 reads the MATCH expression as a C string,
+    so a NUL inside a quoted token ends the expression there and SQLite raises
+    ``unterminated string``.
     """
-    tokens = query.split()
+    tokens = query.replace("\x00", " ").split()
     if not tokens:
         return '""'
     return " ".join('"' + token.replace('"', '""') + '"' for token in tokens)
