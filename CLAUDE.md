@@ -426,7 +426,6 @@ academic-paper-system/
 ├── data/                    # SQLite DB (docker-compose mount)
 ├── pyproject.toml           # プロジェクト設定・依存関係
 ├── requirements.lock        # ハッシュ固定した依存ロック
-├── renovate.json            # Renovate 設定
 ├── dep-policy.yaml          # 依存更新ポリシー
 ├── docker-compose.yml       # コンテナオーケストレーション
 ├── Dockerfile               # コンテナイメージ

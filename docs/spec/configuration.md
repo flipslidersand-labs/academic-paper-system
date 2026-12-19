@@ -11,6 +11,7 @@
 | プレースホルダーの URL | `EMBEDDING_SVC_URL` / `QDRANT_URL` に `<` を含む値。既定値は `http://<internal-host>:…` なので、**この 2 つは必ず設定が要る** |
 | プレースホルダーの秘密値 | `API_KEY` / `API_KEYS`(各要素) / `INGEST_API_KEY` / `EMBEDDING_API_KEY` / `QDRANT_API_KEY` / `GOOGLE_API_KEY` が、値全体で `<…>` の形 |
 | 認証キーが無い | `API_KEY`・`API_KEYS`・`INGEST_API_KEY` がすべて空で、`AUTH_DISABLED=true` でもない(fail-closed。#646) |
+| 弱い認証キー | `API_KEY`・`API_KEYS`(各要素)・`INGEST_API_KEY` のどれかが 16 文字未満か、空白を含む(#955。エラー文に値は出さない) |
 | チャンク設定 | `CHUNK_OVERLAP` ≥ `CHUNK_SIZE` |
 | LLM のタイムアウト | `LLM_GENERATE_TIMEOUT` < `OLLAMA_TIMEOUT` × 3 + 3 |
 | 要約全体のタイムアウト | `SUMMARIZE_TOTAL_TIMEOUT` < `EMBEDDING_TIMEOUT` + `QDRANT_TIMEOUT` + `LLM_GENERATE_TIMEOUT` + 10 |
