@@ -86,5 +86,6 @@ def test_non_ascii_header_returns_401_not_500(c):
 
 def test_placeholder_api_keys_rejected():
     with pytest.raises(ValidationError):
-        Settings(api_keys="good,<your-api-key>")
-    assert Settings(api_keys="a,b").api_keys_list == ["a", "b"]
+        Settings(api_keys="good-key-0123456789,<your-api-key>")
+    two = "a" * 16 + "," + "b" * 16
+    assert Settings(api_keys=two).api_keys_list == ["a" * 16, "b" * 16]
