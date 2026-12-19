@@ -66,15 +66,46 @@ def test_legitimate_secret_containing_angle_bracket_accepted():
     s = Settings(
         embedding_svc_url="http://localhost:9092",
         qdrant_url="http://localhost:6333",
-        api_key="a1b2<c3d4e5f6",
+        api_key="a1b2<c3d4e5f6g7h8",
         embedding_api_key="foo<bar-baz",
         qdrant_api_key="x<y",
         google_api_key="key123<456",
     )
-    assert s.api_key == "a1b2<c3d4e5f6"
+    assert s.api_key == "a1b2<c3d4e5f6g7h8"
     assert s.embedding_api_key == "foo<bar-baz"
     assert s.qdrant_api_key == "x<y"
     assert s.google_api_key == "key123<456"
+
+
+_URLS = {"embedding_svc_url": "http://localhost:9092", "qdrant_url": "http://localhost:6333"}
+_KEY16 = "k" * 16
+
+
+@pytest.mark.parametrize("field", ["api_key", "ingest_api_key"])
+def test_api_key_shorter_than_min_is_rejected(field):
+    with pytest.raises(ValidationError, match="at least 16"):
+        Settings(**_URLS, **{field: "k" * 15})
+
+
+@pytest.mark.parametrize("field", ["api_key", "ingest_api_key"])
+@pytest.mark.parametrize("bad", [" ", " " * 20, "k" * 8 + " " + "k" * 8, " " + _KEY16])
+def test_api_key_whitespace_is_rejected(field, bad):
+    with pytest.raises(ValidationError):
+        Settings(**_URLS, **{field: bad})
+
+
+def test_api_keys_each_element_checked():
+    with pytest.raises(ValidationError, match="at least 16"):
+        Settings(**_URLS, api_keys=f"{_KEY16},short")
+    with pytest.raises(ValidationError):
+        Settings(**_URLS, api_keys=f"{_KEY16},{'k' * 8} {'k' * 8}")
+    s = Settings(**_URLS, api_keys=f"{_KEY16}, {_KEY16}x ,")
+    assert s.api_keys_list == [_KEY16, _KEY16 + "x"]
+
+
+def test_api_key_at_min_length_is_accepted():
+    s = Settings(**_URLS, api_key=_KEY16, ingest_api_key=_KEY16, api_keys=_KEY16)
+    assert s.accepted_api_keys == [_KEY16, _KEY16]
 
 
 def test_empty_api_keys_accepted():

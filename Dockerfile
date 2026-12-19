@@ -12,12 +12,14 @@ FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9
 COPY --from=builder /opt/venv /opt/venv
 # trivy-image (CRITICAL/HIGH, fixable only) で検出された zlib1g・libzstd1(CVE-2026-124851, #897)、
 # openssl 系(CVE-2026-107494・CVE-2026-124709。QUIC の DoS)、
-# libc6・libc-bin(CVE-2026-136270。OUTPUT_CHARSET 環境変数の扱い)の
+# libc6・libc-bin(CVE-2026-136270。OUTPUT_CHARSET 環境変数の扱い)、
+# login.defs・passwd(CVE-2026-150246。shadow-utils の権限昇格)の
 # 修正版が debian-security に出ていてもベースイメージに未反映の間は、ここだけ更新する。
 # ベース更新で解消したら不要(この RUN を削除)。
 RUN apt-get update -qq && \
     apt-get install -y --no-install-recommends --only-upgrade \
-      zlib1g libzstd1 libssl3t64 openssl openssl-provider-legacy libc6 libc-bin && \
+      zlib1g libzstd1 libssl3t64 openssl openssl-provider-legacy libc6 libc-bin \
+      login.defs passwd && \
     rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY frontend/ ./frontend/

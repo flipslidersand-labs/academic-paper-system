@@ -91,7 +91,8 @@ ignore = ["E501"]  # line-too-long is handled by formatter
 # gate in ci.yml (#240); keep that threshold >=3-5pt below actual (#268).
 [tool.coverage.run]
 branch = true
-source = ["academic_paper", "scripts"]
+# CI (qa-workflows python-test.yml) は --cov=. で測るため、ここもクライアント 3 パッケージを含めて揃える (#1075)
+source = ["academic_paper", "academic_paper_client", "academic_paper_cli", "academic_paper_mcp", "scripts"]
 omit = ["tests/*", ".venv/*", "htmlcov/*", "frontend/*"]
 
 [tool.coverage.report]

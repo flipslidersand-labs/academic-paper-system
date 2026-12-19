@@ -187,16 +187,91 @@ def test_content_length_within_limit_plus_margin_reaches_the_route(keys):
     assert r.status_code == 200
 
 
-def test_no_content_length_is_left_to_the_streaming_check(keys, small_limit):
-    """Chunked upload (no Content-Length): the guard does not decide; the route's own check still runs."""
-    r = _post("/papers/ingest", "ing", _Counting(_make_app()))
-    assert r.status_code == 200  # the test route has no streaming cap; the point is the guard let it through
+def test_chunked_body_over_limit_is_413_and_reading_stops(keys, small_limit):
+    """No Content-Length (chunked): the guard counts received bytes and cuts off past limit + margin (#929)."""
+    counting = _Counting(_make_app())
+    r = _post("/papers/ingest", "ing", counting)
+    assert r.status_code == 413
+    assert r.json() == {"detail": "File too large (max 1 MB)"}
+    assert counting.read < len(_CHUNK) * _CHUNKS // 2  # stopped well before the ~10 MiB upload ends
+
+
+def test_chunked_body_over_limit_is_413_on_the_real_app(keys, small_limit):
+    from academic_paper.server import app
+
+    counting = _Counting(app)
+    with patch("academic_paper.services.ingest_service.stream_upload_to_tmp") as stream:
+        r = _post("/papers/ingest", "ing", counting)
+    assert r.status_code == 413
+    stream.assert_not_called()
+    assert counting.read < len(_CHUNK) * _CHUNKS // 2
+
+
+def test_chunked_body_within_limit_reaches_the_route(keys):
+    with patch.object(get_settings(), "max_upload_mb", 10):
+        r = _post("/papers/ingest", "ing", _Counting(_make_app()))
+    assert r.status_code == 200
 
 
 @pytest.mark.parametrize("value", ["abc", "-5", ""])
-def test_malformed_content_length_is_ignored_by_the_guard(keys, small_limit, value):
+def test_malformed_content_length_does_not_disable_the_byte_count(keys, small_limit, value):
     r = _post("/papers/ingest", "ing", _Counting(_make_app()), content_length=value)
-    assert r.status_code == 200
+    assert r.status_code == 413
+
+
+def test_underdeclared_content_length_is_still_cut_off(keys, small_limit):
+    """A Content-Length under the limit with a larger actual body: the counted bytes decide."""
+    counting = _Counting(_make_app())
+    r = _post("/papers/ingest", "ing", counting, content_length="1000")
+    assert r.status_code == 413
+    assert counting.read < len(_CHUNK) * _CHUNKS // 2
+
+
+def test_overflow_after_the_response_started_just_aborts_the_read(small_limit):
+    """If the app already began answering, 413 is impossible; the guard must still stop the read without crashing."""
+    seen = {}
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        try:
+            while True:
+                await receive()
+        except Exception as e:  # noqa: BLE001 - recording whatever aborts the read
+            seen["exc"] = type(e).__name__
+            raise
+
+    sent = []
+    big = {"type": "http.request", "body": b"\0" * (3 * 1024 * 1024), "more_body": True}
+
+    async def receive():
+        return big
+
+    async def send(msg):
+        sent.append(msg["type"])
+
+    scope = {"type": "http", "method": "POST", "path": "/papers/ingest", "headers": []}
+    with patch.object(get_settings(), "api_key", ""), patch.object(get_settings(), "ingest_api_key", ""):
+        asyncio.run(PreAuthBodyGuard(app)(scope, receive, send))
+    assert seen["exc"] == "_BodyTooLargeError"
+    assert sent == ["http.response.start"]
+
+
+def test_unguarded_route_receive_is_not_wrapped(keys, small_limit):
+    """Only GUARDED routes get the counting receive; others see the server's own callable."""
+    got = {}
+
+    async def app(scope, receive, send):
+        got["receive"] = receive
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(msg):
+        pass
+
+    scope = {"type": "http", "method": "POST", "path": "/other", "headers": []}
+    asyncio.run(PreAuthBodyGuard(app)(scope, receive, send))
+    assert got["receive"] is receive
 
 
 # --- GUARDED stays in step with the routes (#963) --------------------------------------------------------

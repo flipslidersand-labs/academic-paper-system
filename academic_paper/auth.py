@@ -104,6 +104,10 @@ def require_any_scope(*scopes: Scope) -> Callable[..., Awaitable[frozenset[Scope
     return dependency
 
 
+class _BodyTooLargeError(Exception):
+    """Raised inside the wrapped ``receive`` to stop the app from reading more of an oversize body (#929)."""
+
+
 class PreAuthBodyGuard:
     """ASGI middleware: authenticate body-carrying routes *before* the request body is read (#899).
 
@@ -114,8 +118,9 @@ class PreAuthBodyGuard:
 
     Once authenticated, a ``Content-Length`` above ``max_upload_mb`` plus ``MULTIPART_MARGIN`` is answered 413
     without reading the body (#892); the margin covers multipart boundaries and form fields so a file exactly at
-    the limit is not refused here. Requests without a usable Content-Length fall through to the route's
-    byte-counting check.
+    the limit is not refused here. The body bytes actually received are counted too and cut off with 413 past the
+    same limit, so chunked or under-declared bodies are not spooled whole (#929); the route's own byte-counting
+    check remains as a last line.
     """
 
     # Hand-written table: add a route that takes a body (or requires the ingest scope) here too.
@@ -141,11 +146,51 @@ class PreAuthBodyGuard:
                 await JSONResponse({"detail": failure[1]}, status_code=failure[0])(scope, receive, send)
                 return
             # Authenticated: refuse a declared oversize body before Starlette spools it to disk (#892).
-            # No/invalid Content-Length (chunked) is left to stream_upload_to_tmp, which counts the bytes.
             max_mb = get_settings().max_upload_mb
+            limit = max_mb * 1024 * 1024 + self.MULTIPART_MARGIN
             declared = next((v for k, v in scope["headers"] if k == b"content-length"), b"")
-            if declared.isdigit() and int(declared) > max_mb * 1024 * 1024 + self.MULTIPART_MARGIN:
+            if declared.isdigit() and int(declared) > limit:
                 detail = f"File too large (max {max_mb} MB)"
                 await JSONResponse({"detail": detail}, status_code=413)(scope, receive, send)
                 return
+            await self._call_counting(scope, receive, send, limit, f"File too large (max {max_mb} MB)")
+            return
         await self.app(scope, receive, send)
+
+    async def _call_counting(self, scope, receive, send, limit: int, detail: str) -> None:
+        """Run the app with a ``receive`` that counts body bytes; abort once they pass ``limit`` (#929).
+
+        Covers chunked requests and a lying/short Content-Length, which the header precheck cannot see.
+        On overflow we answer 413 ourselves, then raise so the app stops reading (and spooling). FastAPI turns
+        a body-parse exception into its own 400, so after our 413 every later ``send`` from the app is dropped.
+        If the app had already started its response, a 413 is impossible: we only raise to cut the read short.
+        """
+        received = 0
+        started = False
+        aborted = False
+
+        async def counting_receive():
+            nonlocal received, aborted
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    if not aborted and not started:
+                        aborted = True
+                        await JSONResponse({"detail": detail}, status_code=413)(scope, receive, send)
+                    aborted = True
+                    raise _BodyTooLargeError
+            return message
+
+        async def guarded_send(message) -> None:
+            nonlocal started
+            if aborted:
+                return
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, counting_receive, guarded_send)
+        except _BodyTooLargeError:
+            pass
