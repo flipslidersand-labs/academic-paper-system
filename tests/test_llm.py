@@ -401,3 +401,12 @@ def test_settings_llm_provider_defaults():
     s = Settings(_env_file=None)
     assert s.llm_provider == "auto"
     assert s.gemini_model == "gemini-2.0-flash"
+
+
+def test_google_genai_major_version_below_3():
+    """google-genai 3.x raises httpx2.* on timeouts/network errors, which neither
+    _GEMINI_RETRYABLE nor errors.py (both httpx.*) catch. Keep <3 until both handle httpx2."""
+    from importlib.metadata import version
+
+    major = int(version("google-genai").split(".")[0])
+    assert major < 3, f"google-genai {version('google-genai')}: handle httpx2 exceptions before allowing 3.x"
