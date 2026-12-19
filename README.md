@@ -48,7 +48,7 @@ Every endpoint except `GET /health` and the static UI at `/ui` requires the `X-A
 | `GET` | `/summaries` | yes | List summaries with paper metadata (`limit`/`offset`) |
 | `POST` | `/jobs/summarize-all` | yes | Start a background job that summarizes papers (**202 + `job_id`**) |
 | `GET` | `/jobs` | yes | List background jobs, newest first (`limit`/`offset`, in-memory jobs only; returns `total` + `jobs`) |
-| `GET` | `/jobs/{id}` | yes | Poll a background job; `done` carries `result.paper_id`/`result.chunks` |
+| `GET` | `/jobs/{id}` | yes | Poll a background job; `done` carries `result.paper_id`/`result.chunks`. `INGEST_API_KEY` can read only `ingest` jobs here (anything else: 403) |
 | `GET` | `/search` | yes | Search (`mode=hybrid\|vector\|keyword\|nugget`) |
 | `GET` | `/health` | no | Qdrant / embedding-svc reachability (**503** when degraded) |
 | `GET` | `/stats` | yes | Counts: `papers`, `chunks`, `qdrant_points` |
@@ -165,7 +165,7 @@ pip install -e ".[dev]"
 uvicorn academic_paper.server:app --reload --port 8020
 ```
 
-Key env vars: `API_KEY` / `API_KEYS` (full-scope keys), `INGEST_API_KEY` (ingest-only key; rotate by swapping it after updating the collector's `PAPER_API_KEY`), `EMBEDDING_SVC_URL`, `QDRANT_URL`, `GOOGLE_API_KEY`, `OLLAMA_URL`, `SUMMARIZE_TOTAL_TIMEOUT`, `LOG_FORMAT`  
+Key env vars: `API_KEY` / `API_KEYS` (full-scope keys), `INGEST_API_KEY` (ingest scope; also `GET /jobs/{id}` for `ingest` jobs only, so a collector can poll; rotate by swapping it after updating the collector's `PAPER_API_KEY`), `EMBEDDING_SVC_URL`, `QDRANT_URL`, `GOOGLE_API_KEY`, `OLLAMA_URL`, `SUMMARIZE_TOTAL_TIMEOUT`, `LOG_FORMAT`  
 See `.env.example` for the full list.
 
 ### Docker Compose

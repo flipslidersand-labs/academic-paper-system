@@ -54,6 +54,12 @@ def client(temp_db):
             # Manually set the mocked services since lifespan is patched
             client.app.state.embedder = mock_embedder
             client.app.state.vector_store = mock_qdrant
+            # The real lifespan always sets llm / summarizer (None when no LLM is configured).
+            # Set them here too: `app` is shared by every test module, and the summary routes
+            # resolve both through Depends, so without this a test reads whatever an earlier
+            # module left behind and fails with AttributeError when run on its own.
+            client.app.state.llm = None
+            client.app.state.summarizer = None
             # Lifespan (which awaits job_store.init) is patched out too (#477).
             job_store._db_path = temp_db
             yield client

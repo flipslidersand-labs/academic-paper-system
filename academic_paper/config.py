@@ -14,6 +14,20 @@ from academic_paper import retry
 _PLACEHOLDER_RE = re.compile(r"^<.+>$")
 
 
+MIN_API_KEY_LENGTH = 16
+
+
+def _check_key_strength(value: str) -> None:
+    """Reject an auth key that contains whitespace or is shorter than MIN_API_KEY_LENGTH (#955).
+
+    The value is deliberately not echoed in the message (it is a secret).
+    """
+    if any(c.isspace() for c in value):
+        raise ValueError("API key must not contain whitespace (check for stray spaces or newlines).")
+    if len(value) < MIN_API_KEY_LENGTH:
+        raise ValueError(f"API key must be at least {MIN_API_KEY_LENGTH} characters (got {len(value)}).")
+
+
 def _reject_placeholder(value: str, *, whole: bool) -> str:
     """Raise ValueError if ``value`` looks like an unfilled ``<...>`` placeholder (#732).
 
@@ -166,12 +180,24 @@ class Settings(BaseSettings):
     def reject_placeholder_secret(cls, v: str) -> str:
         return _reject_placeholder(v, whole=True)
 
+    @field_validator("api_key", "ingest_api_key")
+    @classmethod
+    def check_auth_key_strength(cls, v: str) -> str:
+        # Empty stays "not configured" (fail-closed is decided elsewhere, #646).
+        if v:
+            _check_key_strength(v)
+        return v
+
     @field_validator("api_keys")
     @classmethod
     def reject_placeholder_api_keys(cls, v: str) -> str:
         # Same whole-"<...>" rule as api_key, applied per element (#601).
+        # Elements are stripped and empty ones dropped, as in api_keys_list.
         for item in v.split(","):
-            _reject_placeholder(item.strip(), whole=True)
+            item = item.strip()
+            _reject_placeholder(item, whole=True)
+            if item:
+                _check_key_strength(item)
         return v
 
     @model_validator(mode="after")
