@@ -9,7 +9,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from academic_paper.auth import Scope, require_scope
+from academic_paper.auth import Scope, require_any_scope, require_scope
 from academic_paper.dependencies import get_active_ingest_tasks, get_llm, get_summarizer
 from academic_paper.jobs import job_store
 from academic_paper.services.summary_service import run_summarize_all
@@ -54,10 +54,19 @@ async def start_summarize_all(
     return {"job_id": job.id, "status": job.status}
 
 
-@router.get("/jobs/{job_id}", dependencies=[Depends(require_scope(Scope.READ))])
-async def get_job_endpoint(job_id: str):
-    """Get status of a background job by ID (evicted finished jobs are read from SQLite, #774)."""
+@router.get("/jobs/{job_id}")
+async def get_job_endpoint(
+    job_id: str, granted: frozenset[Scope] = Depends(require_any_scope(Scope.READ, Scope.INGEST))
+):
+    """Get status of a background job by ID (evicted finished jobs are read from SQLite, #774).
+
+    A key with READ sees every job. An ingest-only key sees only kind=ingest jobs so a collector can poll
+    what it submitted (#957). For it, a missing job and a non-ingest job both answer 403, so the response
+    does not reveal whether a given id exists.
+    """
     job = await job_store.get_or_load(job_id)
+    if Scope.READ not in granted and (job is None or job.kind != "ingest"):
+        raise HTTPException(status_code=403, detail="Insufficient scope")
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return job.to_dict()

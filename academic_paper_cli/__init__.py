@@ -20,7 +20,11 @@ from typing import Any, NoReturn
 import httpx
 
 from academic_paper_client import (
+    LIMIT_MAX,
+    LIMIT_MIN,
+    LIST_SORTS,
     REQUEST_TIMEOUT,
+    SEARCH_MODES,
     ErrorKind,
     Request,
     classify_exception,
@@ -54,7 +58,7 @@ PROFILES: dict[str, dict[str, Any]] = {
 }
 # A user file (see ``profiles_path``) may override these keys, per key, in ``[agent]`` / ``[pipe]`` or add tables.
 SETTING_KEYS = tuple(BASE_DEFAULTS)
-MODES = ("nugget", "hybrid", "vector", "keyword")
+MODES = SEARCH_MODES
 FORMATS = ("json", "text")
 
 
@@ -109,7 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--offset", type=_int_at_least(0), default=0)
     p.add_argument("--author")
     p.add_argument("--category")
-    p.add_argument("--sort", choices=("ingested_at", "score"), default="ingested_at")
+    p.add_argument("--sort", choices=LIST_SORTS, default="ingested_at")
     p.set_defaults(request=lambda a, s: list_request(a.limit, a.offset, a.author, a.category, a.sort))
     return parser
 
@@ -122,7 +126,7 @@ def profiles_path() -> Path:
 
 def _valid_setting(key: str, value: Any) -> bool:
     if key in ("limit", "max_chars"):
-        low, high = (1, 100) if key == "limit" else (0, None)
+        low, high = (LIMIT_MIN, LIMIT_MAX) if key == "limit" else (0, None)
         return type(value) is int and value >= low and (high is None or value <= high)
     return value in (MODES if key == "mode" else FORMATS) and isinstance(value, str)
 

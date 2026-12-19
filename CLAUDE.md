@@ -63,7 +63,7 @@ uvicorn academic_paper.server:app --reload --port 8020
 
 認証: `API_KEY` 環境変数が設定されている場合、「要」のエンドポイントは `X-API-Key` ヘッダーが必須 (不一致は 401)。`API_KEY`/`API_KEYS` が両方空で `AUTH_DISABLED=true` も未指定なら起動拒否 (fail-closed, #646)。キー無しで起動するには `AUTH_DISABLED=true` を明示する(許可するのは「キー無しでの起動」だけで、キーを 1 つでも設定していれば認証は有効のまま)。
 
-事前認証ガード (`PreAuthBodyGuard`, `academic_paper/auth.py`, #899/#900): 本文を持つルート (現状 `POST /papers/ingest` のみ) は、本文を読む前にヘッダーだけで認証する (401/403/413)。対象は手書きの表 `GUARDED` で、本文付きルートや ingest スコープのルートを足して表に載せ忘れると `tests/test_preauth_body_guard.py::test_every_body_route_with_ingest_scope_is_guarded` が落ちる。
+事前認証ガード (`PreAuthBodyGuard`, `academic_paper/auth.py`, #899/#900): 本文を持つルート (現状 `POST /papers/ingest` のみ) は、本文を読む前にヘッダーだけで認証する (401/403/413)。認証後は Content-Length が上限 (`max_upload_mb` + 1 MiB) 超なら 413、Content-Length 無し (chunked)・過小申告でも受信バイトを数えて同じ上限を超えた時点で 413 にして読み取りを打ち切る (#929)。対象は手書きの表 `GUARDED` で、本文付きルートや ingest スコープのルートを足して表に載せ忘れると `tests/test_preauth_body_guard.py::test_every_body_route_with_ingest_scope_is_guarded` が落ちる。
 
 | Method | Path | 認証 | 概要 |
 |--------|------|------|------|
@@ -76,7 +76,7 @@ uvicorn academic_paper.server:app --reload --port 8020
 | POST | `/papers/{paper_id}/score` | 要 | 1 論文の関連度スコアを計算・保存 (`{paper_id, score}`) |
 | GET | `/summaries` | 要 | 要約一覧 (論文メタデータ付き、limit 1-100 / offset) |
 | POST | `/jobs/summarize-all` | 要 | 要約未生成の indexed 論文を一括要約するバックグラウンドジョブ開始 (202 `{job_id, status}`) |
-| GET | `/jobs/{job_id}` | 要 | ジョブ状態取得 |
+| GET | `/jobs/{job_id}` | 要 | ジョブ状態取得。READ または INGEST スコープ。`INGEST_API_KEY` が見られるのは kind=ingest の job だけ (他と存在しない id は 403, #957) |
 | GET | `/jobs` | 要 | ジョブ一覧（新しい順・`limit`(1-100,既定20)/`offset`、`{total, jobs}`。メモリ上のジョブのみ） |
 | GET | `/search` | 要 | 検索 (`mode=hybrid/vector/keyword/nugget`) |
 | GET | `/health` | 不要 | Qdrant / embedding-svc 疎通確認 (両方正常で 200、障害時 503) |
@@ -271,7 +271,7 @@ title / authors / categories / published_date / source: 任意のメタデータ
 | `ENABLE_DOCS` | `/docs`・`/redoc`・`/openapi.json` を公開する（無認証のため既定は無効, #648） | `false` |
 | `API_KEY` | `/health` 以外の全エンドポイントの X-API-Key（読み取り系含む。`API_KEY`/`API_KEYS`/`INGEST_API_KEY` 全て空かつ `AUTH_DISABLED` 未指定なら起動拒否） | (空) |
 | `AUTH_DISABLED` | `true` でキー無しの起動を許可（既定 false, #646）。キーを 1 つでも設定していれば認証は有効のまま | false |
-| `INGEST_API_KEY` | ingest スコープ限定の X-API-Key（#355。単独設定でも認証有効。POST /papers/ingest のみ許可、他は 403。/metrics は admin スコープ=フルキー必須 #627） | (空) |
+| `INGEST_API_KEY` | ingest スコープ限定の X-API-Key（#355。単独設定でも認証有効。POST /papers/ingest と、ingest の job に限る GET /jobs/{job_id} (#957) のみ許可、他は 403。/metrics は admin スコープ=フルキー必須 #627） | (空) |
 | `PAPER_API_KEY` | コレクタ側が送る X-API-Key（cron は repo secret 経由） | (空) |
 | `SEMANTIC_SCHOLAR_API_KEY` | `scripts/semantic_scholar_collect.py` 用 API キー（`--api-key` でも指定可。サーバー設定ではない） | (空) |
 | `DISCORD_WEBHOOK_URL` | 定期収集の失敗/結果通知先。定期実行は非公開の ops リポへ移っており、`arxiv-daily.yml` はこのリポに無い。このリポのコードは参照しない (`grep` で確認) | (未設定) |
