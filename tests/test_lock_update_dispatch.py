@@ -43,9 +43,10 @@ def _lock_checking_workflows() -> list[str]:
 
 def _dispatched_by_lock_update() -> set[str]:
     text = (WORKFLOWS / "lock-update.yml").read_text(encoding="utf-8")
-    loop = re.search(r"for wf in ([^;]+); do\s+gh workflow run \"\$wf\"", text)
+    # PR のブランチを起動すること(--ref "$BRANCH")。--ref main などに変わると PR の lock を検査しない。
+    loop = re.search(r"for wf in ([^;]+); do\s+gh workflow run \"\$wf\" --ref \"\$BRANCH\"", text)
     names = set(loop.group(1).split()) if loop else set()
-    names |= set(re.findall(r"gh workflow run ([\w.-]+\.yml)", text))
+    names |= set(re.findall(r"gh workflow run ([\w.-]+\.yml) --ref \"\$BRANCH\"", text))
     return names
 
 
@@ -64,3 +65,17 @@ def test_lock_checking_workflows_accept_workflow_dispatch():
 
 def test_lock_update_dispatches_every_lock_checking_workflow():
     assert set(_lock_checking_workflows()) - _dispatched_by_lock_update() == set()
+
+
+def test_lock_update_dispatch_loop_tries_every_workflow():
+    # set -e の下で 1 本目の起動が失敗しても、残りを起動してから失敗を返すこと。
+    text = (WORKFLOWS / "lock-update.yml").read_text(encoding="utf-8")
+    assert re.search(r'gh workflow run "\$wf" --ref "\$BRANCH" \|\| \{[^}]*rc=1; \}', text)
+    assert 'exit "$rc"' in text
+
+
+def test_vuln_scan_failure_issue_is_filed_only_for_main():
+    # lock-update が PR ブランチで起動した Vuln Scan の失敗を「main で失敗」として起票しないこと。
+    data = yaml.safe_load((WORKFLOWS / "vuln-scan.yml").read_text(encoding="utf-8"))
+    cond = data["jobs"]["notify-failure"]["if"]
+    assert "github.ref == 'refs/heads/main'" in cond

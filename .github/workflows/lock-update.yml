@@ -126,6 +126,9 @@ jobs:
           fi
 
           # GITHUB_TOKEN の push は CI を起動しない。workflow_dispatch は例外的に起動できる。
+          # 1 本の起動失敗で残りを起動し損ねないよう、全部試してから失敗を返す。
+          rc=0
           for wf in ci.yml license-check.yml vuln-scan.yml; do
-            gh workflow run "$wf" --ref "$BRANCH"
+            gh workflow run "$wf" --ref "$BRANCH" || { echo "::error::dispatch failed: $wf"; rc=1; }
           done
+          exit "$rc"
