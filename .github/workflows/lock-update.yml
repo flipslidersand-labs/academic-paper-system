@@ -2,7 +2,8 @@ name: Lock Update
 
 # requirements.lock / requirements-dev.lock を週次で --upgrade し、差分があれば PR を作る (#521)。
 # GITHUB_TOKEN で作った PR / push は CI を起動しないため、PR 作成後に
-# `gh workflow run ci.yml` (workflow_dispatch) で CI を明示起動する。
+# `gh workflow run` (workflow_dispatch) で CI・License Check・Vuln Scan を明示起動する
+# (License Check と Vuln Scan はマージ前に一度も走らず、main への push で初めて検査されていた)。
 #
 # 権限境界 (#1036): 依存解決 (resolve) と書き込み (publish) を別ジョブに分ける。
 # pip-compile は sdist しか無い依存のメタデータを得るためにビルドバックエンドを実行する (PyPI 由来のコード)。
@@ -125,4 +126,6 @@ jobs:
           fi
 
           # GITHUB_TOKEN の push は CI を起動しない。workflow_dispatch は例外的に起動できる。
-          gh workflow run ci.yml --ref "$BRANCH"
+          for wf in ci.yml license-check.yml vuln-scan.yml; do
+            gh workflow run "$wf" --ref "$BRANCH"
+          done
