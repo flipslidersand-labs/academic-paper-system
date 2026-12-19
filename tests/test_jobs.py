@@ -18,7 +18,7 @@ from academic_paper.db import (
 )
 from academic_paper.jobs import Job, JobStore, job_store
 from academic_paper.server import app
-from tests.conftest import _wait_for_job
+from tests.conftest import _wait_for_job, _wait_until
 
 
 @pytest.fixture(autouse=True)
@@ -290,9 +290,18 @@ def test_completed_job_persisted_to_sqlite(client, temp_db):
     job_id = resp.json()["job_id"]
     _wait_for_job(client, job_id)
 
-    conn = get_connection(temp_db)
-    rows = load_all_jobs(conn)
-    conn.close()
+    def _load_rows():
+        conn = get_connection(temp_db)
+        try:
+            return load_all_jobs(conn)
+        finally:
+            conn.close()
+
+    # GET /jobs/{job_id} serves the in-memory job, which turns "done" before the final
+    # persist() reaches SQLite (run_summarize_all persists in its finally block). Wait for
+    # the row instead of reading it once, or the read can still see "running".
+    _wait_until(lambda: [r["status"] for r in _load_rows()] == ["done"])
+    rows = _load_rows()
 
     assert len(rows) == 1
     assert rows[0]["id"] == job_id
