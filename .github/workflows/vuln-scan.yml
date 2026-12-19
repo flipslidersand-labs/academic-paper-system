@@ -79,3 +79,34 @@ jobs:
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
             image --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed \
             --exit-code 1 academic-paper-system:scan
+
+  # #954: notify when a scan fails on schedule / push to main / manual dispatch (never on PRs).
+  # Files one Issue; if one with the same title is already open, comments on it instead.
+  # Scan steps only fail when VULN_SCAN_ENFORCE=true; in warn-only mode this job never runs.
+  # issues: write is granted to this job only; the workflow-level permissions stay read-only.
+  notify-failure:
+    needs: [pip-audit, trivy-image]
+    if: failure() && github.event_name != 'pull_request'
+    runs-on: ${{ vars.GATE_RUNNER }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open or update the vulnerability scan Issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          title="Vulnerability scan failed on main / schedule"
+          body="vuln-scan failed (event: ${EVENT}, commit: ${SHA}). Details: ${RUN_URL}"
+          number=$(gh issue list --repo "$REPO" --state open --search "\"$title\" in:title" \
+            --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$REPO" --body "$body"
+          else
+            gh issue create --repo "$REPO" --title "$title" --body "$body"
+          fi
