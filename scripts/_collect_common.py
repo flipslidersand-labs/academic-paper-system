@@ -60,11 +60,40 @@ def parse_retry_after(value: str | None, default: float = 15.0, max_wait: float 
     return max(0.0, min(wait, max_wait))
 
 
+# IPv6 ranges that ipaddress reports as is_global although their low 32 bits carry the IPv4
+# address a translator delivers the packet to: the NAT64 well-known prefix (RFC 6052),
+# IPv4-translated (RFC 7915) and the deprecated IPv4-compatible form (RFC 4291).
+_IPV4_IN_LOW_32_BITS = tuple(ipaddress.ip_network(net) for net in ("64:ff9b::/96", "::ffff:0:0:0/96", "::/96"))
+
+
+def _embedded_ipv4(addr) -> ipaddress.IPv4Address | None:
+    """Return the IPv4 address carried inside IPv6 *addr*, or None when there is none."""
+    if addr.version != 6:
+        return None
+    if addr.ipv4_mapped is not None:
+        return addr.ipv4_mapped
+    if any(addr in net for net in _IPV4_IN_LOW_32_BITS):
+        return ipaddress.IPv4Address(int(addr) & 0xFFFFFFFF)
+    return None
+
+
+def _is_public(addr) -> bool:
+    """True when *addr*, and the IPv4 address embedded in it if any, is globally routable."""
+    # ipaddress reports multicast (224.0.0.0/4, ff00::/8) as is_global, so refuse it explicitly (#1073).
+    if not addr.is_global or addr.is_multicast:
+        return False
+    # An IPv6 form that wraps an IPv4 address reaches that IPv4 host, so it is only as public as
+    # the address it wraps. ipaddress does not unwrap the ranges above, and whether it unwraps
+    # IPv4-mapped for is_multicast depends on the Python patch release, so unwrap here (#892).
+    embedded = _embedded_ipv4(addr)
+    return embedded is None or _is_public(embedded)
+
+
 def _resolve_safe(host: str, port: int) -> list:
     """Resolve *host* and return only the globally-routable addrinfo results.
 
     Raise ValueError when the host doesn't resolve or resolves to nothing
-    but private/loopback/link-local addresses (e.g. the 169.254.169.254
+    but private/loopback/link-local/multicast addresses (e.g. the 169.254.169.254
     cloud metadata endpoint). *port* must match the port that will actually
     be connected to, so the returned addrinfo tuples are directly reusable
     by ``_pin_resolution`` for the real connection (#278) instead of
@@ -75,7 +104,7 @@ def _resolve_safe(host: str, port: int) -> list:
         addrinfos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
         raise ValueError(f"Could not resolve host {host!r}: {exc}") from exc
-    safe = [info for info in addrinfos if ipaddress.ip_address(info[4][0]).is_global]
+    safe = [info for info in addrinfos if _is_public(ipaddress.ip_address(info[4][0]))]
     if not safe:
         raise ValueError(f"Refusing to fetch URL resolving to non-public address(es): {host}")
     return safe
@@ -99,11 +128,19 @@ def assert_safe_url(url: str) -> None:
 
 
 def _split_safe_url(url: str) -> tuple[str, int]:
-    """Validate scheme/host and return (host, port) for *url*, or raise ValueError."""
+    """Validate scheme/host and return (host, port) for *url*, or raise ValueError.
+
+    *host* is the name the HTTP client will look up, not the one written in the URL: httpx
+    IDNA-encodes a non-ASCII host before resolving it, so validating and pinning the Unicode
+    form would check one name while the connection resolves another, unpinned (#892).
+    """
     parts = urlsplit(url)
     if parts.scheme not in _ALLOWED_SCHEMES:
         raise ValueError(f"Refusing to fetch URL with disallowed scheme {parts.scheme!r}: {url}")
-    host = parts.hostname
+    try:
+        host = httpx.URL(url).raw_host.decode("ascii")
+    except httpx.InvalidURL as exc:
+        raise ValueError(f"Refusing to fetch URL the HTTP client cannot parse ({exc}): {url}") from exc
     if not host:
         raise ValueError(f"Refusing to fetch URL with no host: {url}")
     port = parts.port or (443 if parts.scheme == "https" else 80)

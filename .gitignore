@@ -133,3 +133,9 @@ data/
 # Host-specific docker-compose overrides (e.g. reusing an existing external
 # volume) — see docker-compose.yml
 docker-compose.override.yml
+
+# uv: this repo pins dependencies with requirements*.lock; `uv run` creates uv.lock locally
+uv.lock
+
+# Playwright MCP output (browser snapshots)
+.playwright-mcp/
