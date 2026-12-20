@@ -265,6 +265,7 @@ title / authors / categories / published_date / source: 任意のメタデータ
 | `PREFERRED_CATEGORIES` | スコアリングで優先する arXiv カテゴリ（カンマ区切り） | `cs.AI,cs.LG,cs.CL` |
 | `MAX_UPLOAD_MB` | PDF アップロード上限 (MB) | `50` |
 | `PDF_EXTRACT_TIMEOUT` | `extract_text()` の上限秒（超過で ingest ジョブ失敗） | `120` |
+| `PDF_MAX_PAGES` | PDF の最大ページ数（超過は wait=true で 413、非同期は ingest ジョブ失敗。`0` = 無制限） | `0` |
 | `LLM_GENERATE_TIMEOUT` | 要約時の `llm.generate()` 上限秒 | `903` |
 | `SUMMARIZE_TOTAL_TIMEOUT` | `summarize()` 全体の上限秒 | `1063` |
 | `PORT` | API サーバーポート(`Settings` に定義はあるがコードから参照されない。待ち受けは uvicorn の `--port`、Dockerfile は 8020 固定) | `8020` |
