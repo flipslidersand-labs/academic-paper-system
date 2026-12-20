@@ -146,6 +146,14 @@ class Settings(BaseSettings):
             "there is no page-count cap, only wall-clock, so malformed/huge PDFs can't hang a job forever"
         ),
     )
+    pdf_max_pages: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Max pages per ingested PDF (#1032); a longer PDF is rejected before any page text is read "
+            "(wait=true: 413, async: job failed). 0 = unlimited"
+        ),
+    )
     llm_generate_timeout: int | None = Field(
         default=None,
         gt=0,

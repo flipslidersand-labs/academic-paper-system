@@ -14,6 +14,7 @@ from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedR
 
 from academic_paper.config import get_settings
 from academic_paper.embedder import EmbeddingCountMismatchError, EmbeddingResponseError
+from academic_paper.extractor import PageLimitExceededError
 from academic_paper.http_status import is_retryable_status
 from academic_paper.llm import LLMOutputError
 
@@ -126,6 +127,7 @@ def classify_error(exc: Exception, fallback_msg: str = "") -> ErrorInfo:
     - genai APIError: 401/403 → 502, 5xx/429 → 503, other 4xx → 502 (#861)
     - Dependency-unavailable (httpx connect/timeout, Qdrant HTTP errors) → 502/503
     - EmbeddingCountMismatchError / EmbeddingResponseError / LLMOutputError → 502
+    - PageLimitExceededError (PDF over PDF_MAX_PAGES) → 413 (#1032)
     - builtin TimeoutError (asyncio.wait_for deadlines) → 504 (#423)
     - sqlite3.IntegrityError (file_hash UNIQUE violation) → 409
     - NoUsableContentError (no usable chunks for a paper, #867) → 500 with a fixed message
@@ -147,6 +149,9 @@ def classify_error(exc: Exception, fallback_msg: str = "") -> ErrorInfo:
     if isinstance(exc, httpx.RemoteProtocolError):
         # Server closed a keep-alive connection mid-request: a transient upstream failure (#943).
         return ErrorInfo("upstream_unavailable", 503, "Upstream service unavailable")
+    if isinstance(exc, PageLimitExceededError):
+        # Only the configured limit is exposed: no page count of the file, no path (#1032).
+        return ErrorInfo("pdf_too_large", 413, f"PDF exceeds the page limit ({exc.limit} pages)")
     if isinstance(exc, TimeoutError):
         # builtin TimeoutError is not an httpx.TimeoutException; it is an expected boundary
         # condition the client should retry/split on, not an unclassified error (#423).
