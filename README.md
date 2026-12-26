@@ -4,6 +4,16 @@ Release type: `service`
 
 Research paper knowledge base — PDF ingestion → hybrid search → structured summarization RAG (Python + FastAPI).
 
+## Status / 現状
+
+- Updated: 2026-12-26
+- Stage: PDF ingestion, search, structured summaries and a read-only MCP server for Claude are implemented. A PDF page limit was added on Dec 20. No version tags yet.
+- Next: Merge PR #1095 so license and vulnerability checks also run on lock updates, then check the dependency update in PR #1094.
+
+- 更新日: 2026-12-26
+- 段階: 論文 PDF の取り込み、検索、構造化した要約、Claude から読む MCP まで実装済み。12/20 に PDF のページ数の上限を足した。版のタグはまだ無い。
+- 次にやること: lock 更新の PR でもライセンスと脆弱性の検査を動かす PR #1095 をマージし、続けて依存更新の PR #1094 を検査する。
+
 ## Documentation
 
 The sections below are an overview. The documents in the table go deeper (written in Japanese).
