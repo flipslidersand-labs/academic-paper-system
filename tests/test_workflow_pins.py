@@ -30,22 +30,24 @@ def test_comment_shas_extraction_ignores_words_and_issue_numbers():
 
 def test_pin_comment_matches_uses_sha():
     lines = CI_YML.read_text(encoding="utf-8").splitlines()
-    checked = 0
+    pinned = 0
     for idx, line in enumerate(lines):
         m = _USES_PIN.match(line)
         if not m:
             continue
+        pinned += 1
         shas = _comment_shas(_preceding_comment_block(lines, idx))
         if not shas:
             continue
-        checked += 1
         pin = m.group(1)
         latest = shas[-1]
         assert pin.startswith(latest), (
             f"ci.yml:{idx + 1}: コメントの最新 SHA {latest} が uses のピン {pin[:8]} と一致しない。"
             "再固定したらコメントに最新の SHA を足すこと"
         )
-    assert checked, "SHA を載せたコメント付きの uses ピンが 1 件も見つからない (テストが空振り)"
+    # 空振りの検知: SHA で固定した uses(外部の action)が 1 件も読めなければ、正規表現が壊れている。
+    # qa-workflows の reusable は @main で参照するので、SHA コメント付きのピンが 0 件でもよい。
+    assert pinned, "SHA で固定した uses が 1 件も見つからない (テストが空振り)"
 
 
 def test_trivy_image_is_digest_pinned():
