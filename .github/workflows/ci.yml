@@ -49,7 +49,7 @@ jobs:
   docker-build:
     # runs-on は他の job と同じ vars.GATE_RUNNER（既定値なし、ADR-010）。`docker build` には
     # docker socket が要るので、GATE_RUNNER の値は docker が使える runner にすること。
-    runs-on: ${{ vars.GATE_RUNNER }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.GATE_RUNNER }}
     # Least privilege (#650). Job-level only: the reusable `test` job below
     # needs its own token scopes (PR comment), so a top-level block would
     # restrict it and risk startup_failure (see #341).
