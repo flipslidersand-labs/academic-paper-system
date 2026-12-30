@@ -22,7 +22,7 @@ The sections below are an overview. The documents in the table go deeper (writte
 ```
 PDF upload
   → pdfplumber extraction
-  → text chunking (512 tokens / 64 overlap)
+  → text chunking (512 words / 64 overlap, whitespace-separated)
   → multilingual-e5-base embeddings (768-d) via embedding-svc
   → Qdrant vector store  +  SQLite FTS5 (BM25)
   → RRF hybrid retrieval
@@ -34,7 +34,7 @@ PDF upload
 ## API
 
 Every endpoint except `GET /health` and the static UI at `/ui` requires the `X-API-Key` header when the
-`API_KEY` env var is set (the server refuses to start when it is unset, unless `AUTH_DISABLED=true` is set explicitly).
+`API_KEY`, `API_KEYS` or `INGEST_API_KEY` env var is set (the server refuses to start when all three are unset, unless `AUTH_DISABLED=true` is set explicitly). Each key must be at least 16 characters long and contain no whitespace.
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
@@ -153,7 +153,7 @@ scoring (`POST /papers/score-all`). The schedule and runner are defined there, n
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
 | `.github/workflows/ci.yml` | push / pull_request to `main`, manual | `test` (pytest + ruff via the shared reusable workflow, coverage threshold 94%), `docker-build` (compose validation and image build), `gitleaks` (secret scan). ruff is pinned, see "ruff version pin" |
-| `.github/workflows/license-check.yml` | push, pull_request | `pip-licenses` allow-list check for runtime and dev installs; `fpdf2` is the only exception, see "Third-party licenses" |
+| `.github/workflows/license-check.yml` | push, pull_request (dependency files only) | `pip-licenses` allow-list check for runtime and dev installs; `fpdf2` is the only exception, see "Third-party licenses" |
 | `.github/workflows/lock-update.yml` | weekly cron (Mon 03:00 JST) + manual | Runs `scripts/update-lock.sh --upgrade` and opens a PR with the new `requirements.lock`. CI is started explicitly via `workflow_dispatch`, because pushes made with `GITHUB_TOKEN` do not trigger workflows |
 | `.github/workflows/vuln-scan.yml` | push, pull_request, weekly cron (Mon 03:00 UTC), manual | `pip-audit` on the hash-pinned `requirements.lock` plus a Trivy scan of the Docker image (#350) |
 
@@ -277,7 +277,7 @@ PDF アップロード
 
 ## API の要点
 
-- `GET /health` と静的 UI(`/ui`)以外は、`X-API-Key` ヘッダーが必要です。認証キー(`API_KEY` など)が無いとサーバーは起動しません。認証なしで動かすには `AUTH_DISABLED=true` を明示します。
+- `GET /health` と静的 UI(`/ui`)以外は、`X-API-Key` ヘッダーが必要です。認証キー(`API_KEY` など)が無いとサーバーは起動しません。認証なしで動かすには `AUTH_DISABLED=true` を明示します。キーは 16 文字以上で、空白を含められません。
 - `POST /papers/ingest` は 202 と `job_id` を返し、バックグラウンドで取り込みます。`GET /jobs/{job_id}` で完了を確認します(`?wait=true` なら同期)。
 - `GET /search` は `mode=hybrid|vector|keyword|nugget` を選べます。`keyword` は embedding-svc と Qdrant が無くても動きます。
 - 要約は `POST /papers/{id}/summary` で生成し、`GET /papers/{id}/summary` は保存済みのものだけを返します。

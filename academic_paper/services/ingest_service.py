@@ -24,7 +24,7 @@ from academic_paper.db import (
 )
 from academic_paper.embedder import EmbedderClient
 from academic_paper.errors import PdfExtractionError, _safe_error_message
-from academic_paper.extractor import extract_text
+from academic_paper.extractor import PageLimitExceededError, extract_text
 from academic_paper.jobs import Job, JobStore
 from academic_paper.telemetry import get_tracer
 from academic_paper.vector_store import QdrantStore, make_qdrant_id
@@ -189,6 +189,9 @@ async def ingest_pipeline(
             )
         except asyncio.TimeoutError as exc:
             raise TimeoutError(f"PDF extraction exceeded {get_settings().pdf_extract_timeout}s timeout (#238)") from exc
+        except PageLimitExceededError:
+            # Keep the type: classify_error maps it to 413 (wait=true) / a reasoned failed job (#1032).
+            raise
         except Exception as exc:
             # Corrupt/encrypted PDFs raise pdfminer errors (not ValueError): classify as 400 (#729).
             raise PdfExtractionError("Failed to extract text from PDF") from exc
