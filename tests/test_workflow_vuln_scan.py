@@ -8,6 +8,8 @@ from pathlib import Path
 
 import yaml
 
+from tests.test_workflow_runners import GATE_RUNNER_EXPR
+
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "vuln-scan.yml"
 SCAN_JOBS = {"pip-audit", "trivy-image"}
@@ -53,4 +55,4 @@ def test_notify_comments_on_existing_open_issue_else_creates():
 
 
 def test_notify_runner_is_gate_runner():
-    assert _notify_job()["runs-on"] == "${{ vars.GATE_RUNNER }}"
+    assert _notify_job()["runs-on"] == GATE_RUNNER_EXPR
