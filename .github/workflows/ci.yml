@@ -16,13 +16,8 @@ concurrency:
 
 jobs:
   test:
-    # Pinned to a SHA (not @main) so upstream workflow changes can't silently
-    # alter this repo's gate; bump deliberately (#147).
-    # Bumped 2026-09-17 (#341): fcccf3f5 -> 7669aed3 (adds PR coverage-diff
-    # comment to python-test.yml, then removes job-level permissions that
-    # caused org-wide startup_failure). CI green confirmed before merge.
-    # Re-pinned (#883): 7669aed3 -> 12bd8934 (same content; 12bd8934 is the current pin).
-    uses: flipslidersand-labs/qa-workflows/.github/workflows/python-test.yml@12bd89340d2f4a027fe4680583d2c82c602b6725
+    # qa-workflows の reusable は @main で参照する(修正が届くように SHA で固定しない。#147・#341・#883 の固定はやめた)。
+    uses: flipslidersand-labs/qa-workflows/.github/workflows/python-test.yml@main
     with:
       # python-test.yml は pytest --cov=. で測る (CLI の --cov が pyproject.toml の
       # [tool.coverage.run] source を上書きする)。範囲はリポ全体 (tests/ 等は
@@ -130,7 +125,5 @@ jobs:
   gitleaks:
     permissions:
       contents: read
-    # Pinned to a SHA (not @main) so upstream workflow changes can't silently
-    # alter this repo's gate; bump deliberately (#341).
-    # Pinned 2026-09-17 (#341): initial gitleaks.yml add commit.
-    uses: flipslidersand-labs/qa-workflows/.github/workflows/gitleaks.yml@eed33087a24f58b734711cdddd2d991b7ae5f7ed
+    # qa-workflows の reusable は @main で参照する(修正が届くように SHA で固定しない)。
+    uses: flipslidersand-labs/qa-workflows/.github/workflows/gitleaks.yml@main
