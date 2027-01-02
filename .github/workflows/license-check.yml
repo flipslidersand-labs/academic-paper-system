@@ -21,6 +21,9 @@ on:
       - requirements.lock
       - requirements-dev.lock
       - .github/workflows/license-check.yml
+  # lock-update.yml が GITHUB_TOKEN で作った PR では pull_request が起動しないため、
+  # lock-update から明示起動する。
+  workflow_dispatch:
 
 # #951: PRs share a group per PR number (older runs are cancelled). Pushes to main group by
 # commit sha, so each merge keeps its own result instead of being dropped from the single

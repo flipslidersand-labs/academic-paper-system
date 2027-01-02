@@ -80,13 +80,15 @@ jobs:
             image --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed \
             --exit-code 1 academic-paper-system:scan
 
-  # #954: notify when a scan fails on schedule / push to main / manual dispatch (never on PRs).
+  # #954: notify when a scan fails on schedule / push to main / manual dispatch on main (never on PRs).
+  # lock-update.yml dispatches this workflow on its PR branch; a failure there belongs to the PR,
+  # so the ref check keeps it from filing a "failed on main" Issue.
   # Files one Issue; if one with the same title is already open, comments on it instead.
   # Scan steps only fail when VULN_SCAN_ENFORCE=true; in warn-only mode this job never runs.
   # issues: write is granted to this job only; the workflow-level permissions stay read-only.
   notify-failure:
     needs: [pip-audit, trivy-image]
-    if: failure() && github.event_name != 'pull_request'
+    if: failure() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ${{ vars.GATE_RUNNER }}
     timeout-minutes: 5
     permissions:

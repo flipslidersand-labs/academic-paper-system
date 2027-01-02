@@ -25,8 +25,9 @@ def _notify_job() -> dict:
 
 
 def test_notify_runs_only_on_failure_outside_pull_request():
+    # lock-update が PR ブランチへ dispatch した run でも起票しないよう、main に限る。
     cond = " ".join(str(_notify_job()["if"]).split())
-    assert cond == "failure() && github.event_name != 'pull_request'"
+    assert cond == "failure() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
 
 
 def test_notify_needs_both_scan_jobs():
