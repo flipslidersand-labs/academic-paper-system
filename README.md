@@ -4,6 +4,17 @@ Release type: `service`
 
 Research paper knowledge base — PDF ingestion → hybrid search → structured summarization RAG (Python + FastAPI).
 
+## Status / 現状
+
+- Updated: 2026-12-27 / 更新日: 2026-12-27
+- Stage: ingestion, search, summarization and the read-only clients (MCP server and `paper-kb` CLI) are implemented; no version has been tagged yet / 段階: 取り込み・検索・要約と、読み取り専用のクライアント(MCP サーバーと `paper-kb` CLI)まで実装済み。版のタグはまだ無い
+- Next: merge #1095 (run the checks on dependency-update PRs), then check and settle the open update PR #1094 / 次にやること: #1095(依存更新の PR でも検査を走らせる)をマージし、続けて open の更新 PR #1094 を検査して片付ける
+
+## Analysis / 分析
+
+- [Analysis](docs/analysis.md) (Japanese): guidelines for changes, assessment, and improvements / 改修の指針・観点別の評価・改善点
+- [Metrics](docs/metrics.csv): weekly commits, pull requests, and issues / 週ごとのコミット・PR・Issue など
+
 ## Documentation
 
 The sections below are an overview. The documents in the table go deeper (written in Japanese).
