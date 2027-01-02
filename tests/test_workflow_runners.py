@@ -14,7 +14,11 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 README = ROOT / "README.md"
 
-GATE_RUNNER_EXPR = "${{ vars.GATE_RUNNER }}"
+# 外部 fork の PR だけ GitHub-hosted、それ以外は vars.GATE_RUNNER。この式と完全一致するものだけ許す。
+GATE_RUNNER_EXPR = (
+    "${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository"
+    " && 'ubuntu-latest' || vars.GATE_RUNNER }}"
+)
 _RUNS_ON = re.compile(r"^\s*runs-on:\s*(.+?)\s*$")
 
 

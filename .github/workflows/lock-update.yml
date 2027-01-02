@@ -29,7 +29,7 @@ env:
 
 jobs:
   resolve:
-    runs-on: ${{ vars.GATE_RUNNER }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.GATE_RUNNER }}
     permissions:
       contents: read
     outputs:
@@ -74,7 +74,7 @@ jobs:
   publish:
     needs: resolve
     if: needs.resolve.outputs.changed == 'true'
-    runs-on: ${{ vars.GATE_RUNNER }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.GATE_RUNNER }}
     permissions:
       contents: write
       pull-requests: write
